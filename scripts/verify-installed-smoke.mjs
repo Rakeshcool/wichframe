@@ -8,11 +8,9 @@ import {
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const defaultApp =
   process.platform === "win32"
     ? join(process.env.ProgramFiles ?? "C:\\Program Files", "Wichframe", "wichframe.exe")
@@ -27,7 +25,7 @@ function assert(condition, message) {
 function parseArguments(argv) {
   const options = {
     app: process.env.WICHFRAME_APP ?? defaultApp,
-    video: join(repoRoot, "demo.mp4"),
+    video: null,
     port: 9225,
     timeoutSeconds: 900,
     help: false,
@@ -86,7 +84,7 @@ function printUsage() {
 
 Options:
   --app <path>      Installed Wichframe executable (default: %ProgramFiles%\\Wichframe\\wichframe.exe)
-  --video <path>    Video used for the import/index/export check (default: demo.mp4)
+  --video <path>    Video used for the import/index/export check (required)
   --port <number>   CDP port for the launched app (default: 9225)
   --timeout <secs>  Maximum time for the IPC workflow (default: 900)
   --help            Show this help
@@ -467,6 +465,10 @@ async function main() {
   assert(
     process.platform === "win32",
     "The installed-build smoke check currently targets Windows installers",
+  );
+  assert(
+    options.video,
+    "Missing required --video <path>; pass the video file to import, index and export",
   );
   assert(
     existsSync(options.app),

@@ -1,0 +1,75 @@
+# Wichframe
+
+Wichframe is a frame-accurate video review desktop app for Windows. Import a clip, decode every presentation frame, annotate points and ranges against exact timestamps, and export structured feedback without sending media off the machine.
+
+Built with Tauri 2, Rust, React, TypeScript, and SQLite.
+
+## Features
+
+- Frame-by-frame indexing from decoded presentation timestamps, with one thumbnail per source frame.
+- Virtualized, zoomable filmstrip with exact frame and timecode readouts.
+- Point and range feedback with categories, comments, status, and optional frame screenshots.
+- Local project storage with automatic SQLite backups.
+- JSON, CSV, and PDF exports for handing review notes to another tool or person.
+- Bundled FFmpeg and FFprobe sidecars, so a separate FFmpeg installation is not required.
+
+## Requirements
+
+- Windows 10 or 11, x64.
+- Node.js 20.19+ and npm.
+- Rust 1.77.2+ with the MSVC toolchain.
+- The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), including WebView2 and WiX for MSI packaging.
+
+## Setup
+
+```bash
+git clone https://github.com/Rakeshcool/wichframe.git
+cd wichframe
+npm install
+```
+
+Start the desktop app:
+
+```bash
+npm run tauri:dev
+```
+
+For frontend-only work, `npm run dev` serves the React app at `http://127.0.0.1:1420`; native project and media commands require the Tauri shell.
+
+## Development
+
+```bash
+npm run typecheck
+npm run build
+```
+
+Projects, media indexes, thumbnails, and screenshots are stored under `%APPDATA%\app.wichframe.desktop`. Source videos are referenced in place and are not copied into the project.
+
+FFmpeg and FFprobe live in `src-tauri/binaries`; their license and build provenance are recorded in `src-tauri/licenses`.
+
+## Testing
+
+```bash
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+The installed-build smoke check launches the packaged app through CDP and verifies import, indexing, forced re-indexing, annotation saving, and JSON/CSV/PDF exports:
+
+```bash
+npm run verify:installed -- --video C:\path\to\clip.mp4
+```
+
+Requires an installed build and a test video; `--video` is required. Use `--help` for the other options.
+
+## Packaging
+
+```bash
+npm run tauri:build -- --bundles msi
+```
+
+The MSI is written to `src-tauri/target/release/bundle/msi/`. The static FFmpeg sidecars add roughly 256 MB to the installed footprint.
+
+## License
+
+Wichframe is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Bundled FFmpeg and FFprobe are licensed separately under the GNU Lesser General Public License v3; see `src-tauri/licenses/FFMPEG-LICENSE.txt`.

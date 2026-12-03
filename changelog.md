@@ -4,8 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [2026-12-03]
 
+### Changed
+
+- Added a repository README covering features, requirements, setup, development, testing, packaging, local storage, and licensing.
+- The installed smoke check now requires `--video <path>` and fails with a clear message when it is omitted instead of defaulting to the removed `demo.mp4`.
+
 ### Added
 
+- Licensing: added the Apache License 2.0 in `LICENSE`, project and bundled-FFmpeg attribution in `NOTICE`, and `Apache-2.0` metadata to `package.json` and `src-tauri/Cargo.toml`.
 - Phase 3 frame indexing: new `src-tauri/src/index` decodes every presentation frame with ffmpeg and records each frame's exact presentation timestamp in the stream time base (`index.json` in the cache, one entry per decoded frame). No frame number is derived from rounded seconds anywhere in the pipeline.
 - One JPEG thumbnail per decoded frame, written by the same ffmpeg pass that produces the timestamps, so the thumbnail for cell N is the image of presentation frame N. Thumbnails are cached under `%APPDATA%\app.wichframe.desktop\cache\<media id>\frames` and validated against the media fingerprint and thumbnail count before reuse; a cache hit returns in ~4 ms instead of re-decoding.
 - `index_media` and `frame_index` commands, plus incremental `media:indexing-progress` events (every 10 frames) and persisted `indexingStatus` / `indexedFrameCount` on the media asset. Indexing runs on a blocking thread so the window stays responsive.
