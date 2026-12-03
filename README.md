@@ -45,7 +45,7 @@ npm run build
 
 Projects, media indexes, thumbnails, and screenshots are stored under `%APPDATA%\app.wichframe.desktop`. Source videos are referenced in place and are not copied into the project.
 
-FFmpeg and FFprobe live in `src-tauri/binaries`; their license and build provenance are recorded in `src-tauri/licenses`.
+FFmpeg and FFprobe live in `src-tauri/binaries`. The executables are not stored in Git; add local copies before packaging. Their license and build provenance are recorded in `src-tauri/licenses`.
 
 ## Testing
 
