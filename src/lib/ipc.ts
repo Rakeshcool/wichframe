@@ -5,6 +5,7 @@ import type {
   AnnotationInput,
   AnnotationResult,
   AppInfo,
+  AppSettings,
   CategoryInput,
   ExportFormat,
   ExportOptions,
@@ -29,6 +30,7 @@ export interface IpcError {
   code: string;
   message: string;
 }
+
 
 const DESKTOP_SHELL_REQUIRED: IpcError = {
   code: "desktop_shell_required",
@@ -79,6 +81,18 @@ async function call<T>(
 
 export function appInfo(): Promise<AppInfo> {
   return call<AppInfo>("app_info");
+}
+
+export function getSettings(): Promise<AppSettings> {
+  return call<AppSettings>("get_settings");
+}
+
+export function setCacheDir(cacheDir: string | null): Promise<AppSettings> {
+  return call<AppSettings>("set_cache_dir", { cacheDir });
+}
+
+export function setProjectDir(projectDir: string | null): Promise<AppSettings> {
+  return call<AppSettings>("set_project_dir", { projectDir });
 }
 
 export function createProject(name: string): Promise<OpenProjectResult> {
@@ -142,6 +156,24 @@ export function saveCategory(input: CategoryInput): Promise<Project> {
 
 export function captureFrame(frameIndex: number): Promise<string> {
   return call<string>("capture_frame", { frameIndex });
+}
+
+export async function pickDirectory(
+  title: string,
+  defaultPath?: string,
+): Promise<string | null> {
+  if (!isDesktopShell()) {
+    throw DESKTOP_SHELL_REQUIRED;
+  }
+
+  const selection = await openDialog({
+    title,
+    multiple: false,
+    directory: true,
+    defaultPath,
+  });
+
+  return typeof selection === "string" ? selection : null;
 }
 
 export async function pickVideoFile(): Promise<string | null> {

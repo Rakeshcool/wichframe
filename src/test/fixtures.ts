@@ -125,6 +125,7 @@ export function resetWorkspace() {
     dialogOpen: false,
     categoryDialogOpen: false,
     exportDialogOpen: false,
+    settingsDialogOpen: false,
     notice: null,
     error: null,
     frameIndex: null,

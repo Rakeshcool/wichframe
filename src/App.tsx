@@ -4,6 +4,7 @@ import { ExportDialog } from "@/components/ExportDialog";
 import { FeedbackPanel } from "@/components/FeedbackPanel";
 import { Filmstrip } from "@/components/Filmstrip";
 import { ProjectDialog } from "@/components/ProjectDialog";
+import { SettingsDialog } from "@/components/SettingsDialog";
 import { TopBar } from "@/components/TopBar";
 import { VideoPreview } from "@/components/VideoPreview";
 import { isDesktopShell } from "@/lib/ipc";
@@ -138,7 +139,8 @@ export default function App() {
         event.altKey ||
         state.dialogOpen ||
         state.exportDialogOpen ||
-        state.categoryDialogOpen
+        state.categoryDialogOpen ||
+        state.settingsDialogOpen
       ) {
         return;
       }
@@ -190,6 +192,7 @@ export default function App() {
       <ProjectDialog />
       <CategoryDialog />
       <ExportDialog />
+      <SettingsDialog />
     </div>
   );
 }

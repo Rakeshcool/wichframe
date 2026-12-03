@@ -12,6 +12,8 @@ pub enum AppError {
     UnsupportedSchemaVersion { found: u32, supported: u32 },
     #[error("invalid project name: {0}")]
     InvalidName(String),
+    #[error("invalid settings: {0}")]
+    InvalidSettings(String),
     #[error("workspace state is unavailable")]
     StateLock,
     #[error("ffprobe is unavailable; reinstall Wichframe or install FFmpeg")]
@@ -50,6 +52,7 @@ impl AppError {
             Self::ProjectNotOpen(_) => "project_not_open",
             Self::UnsupportedSchemaVersion { .. } => "unsupported_schema_version",
             Self::InvalidName(_) => "invalid_name",
+            Self::InvalidSettings(_) => "invalid_settings",
             Self::StateLock => "state_unavailable",
             Self::FfprobeMissing => "ffprobe_missing",
             Self::FfmpegMissing => "ffmpeg_missing",

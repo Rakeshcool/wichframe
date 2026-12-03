@@ -5,6 +5,7 @@ pub mod events;
 pub mod index;
 pub mod media;
 mod project;
+mod settings;
 mod storage;
 mod tools;
 
@@ -17,6 +18,9 @@ pub fn run() {
         .manage(index::IndexState::default())
         .invoke_handler(tauri::generate_handler![
             project::commands::app_info,
+            settings::get_settings,
+            settings::set_cache_dir,
+            settings::set_project_dir,
             project::commands::create_project,
             project::commands::open_project,
             project::commands::save_project,

@@ -58,6 +58,7 @@ interface WorkspaceState {
   dialogOpen: boolean;
   categoryDialogOpen: boolean;
   exportDialogOpen: boolean;
+  settingsDialogOpen: boolean;
   notice: string | null;
   error: IpcError | null;
   frameIndex: FrameIndexSummary | null;
@@ -88,6 +89,7 @@ interface WorkspaceState {
   deleteAnnotation: (annotationId: string) => Promise<void>;
   setDialogOpen: (open: boolean) => void;
   setCategoryDialogOpen: (open: boolean) => void;
+  setSettingsDialogOpen: (open: boolean) => void;
   saveCategory: (input: CategoryInput) => Promise<void>;
   setExportDialogOpen: (open: boolean) => void;
   exportProject: (format: ExportFormat, options: ExportOptions) => Promise<void>;
@@ -161,6 +163,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     dialogOpen: false,
     categoryDialogOpen: false,
     exportDialogOpen: false,
+    settingsDialogOpen: false,
     notice: null,
     error: null,
     frameIndex: null,
@@ -598,6 +601,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     setDialogOpen: (open) => set({ dialogOpen: open }),
 
     setCategoryDialogOpen: (open) => set({ categoryDialogOpen: open }),
+
+    setSettingsDialogOpen: (open) => set({ settingsDialogOpen: open }),
 
     saveCategory: async (input) => {
       set({ busy: true, error: null });

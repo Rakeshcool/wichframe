@@ -163,3 +163,12 @@ export interface AppInfo {
   projectFileExtension: string;
   appDataDir: string;
 }
+
+export interface AppSettings {
+  cacheDir: string;
+  defaultCacheDir: string;
+  projectDir: string;
+  defaultProjectDir: string;
+  cacheDirAvailable: boolean;
+  projectDirAvailable: boolean;
+}

@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { IpcError } from "@/lib/ipc";
-import type { Project } from "@/types/project";
+import type { AppSettings, Project } from "@/types/project";
 
 export const appInfoFixture = {
   name: "Wichframe",
@@ -10,11 +10,38 @@ export const appInfoFixture = {
   appDataDir: "/fixtures/app",
 };
 
+export const defaultCacheDir = "/fixtures/app/cache";
+export const defaultProjectDir = "/fixtures/app/projects";
+
+export function settingsFixture(
+  cacheDir = defaultCacheDir,
+  projectDir = defaultProjectDir,
+  overrides: Partial<AppSettings> = {},
+): AppSettings {
+  return {
+    cacheDir,
+    defaultCacheDir,
+    projectDir,
+    defaultProjectDir,
+    cacheDirAvailable: true,
+    projectDirAvailable: true,
+    ...overrides,
+  };
+}
+
 export function createIpcMock() {
   return {
     isDesktopShell: vi.fn(() => true),
     toIpcError: (error: unknown) => error as IpcError,
     appInfo: vi.fn(async () => appInfoFixture),
+    getSettings: vi.fn(async () => settingsFixture()),
+    setCacheDir: vi.fn(async (cacheDir: string | null) =>
+      settingsFixture(cacheDir ?? undefined),
+    ),
+    setProjectDir: vi.fn(async (projectDir: string | null) =>
+      settingsFixture(undefined, projectDir ?? undefined),
+    ),
+    pickDirectory: vi.fn(async () => null),
     listRecentProjects: vi.fn(async () => []),
     subscribeToWorkspaceEvents: vi.fn(async () => []),
     mediaSourceStatus: vi.fn(async () => ({

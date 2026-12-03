@@ -1,10 +1,11 @@
 node_modules/
 dist/
-instruction.md
-changelog.md
-acceptance-criteria.md
+*.md
+!README.md
 src-tauri/target/
 src-tauri/gen/
 src-tauri/binaries/*.exe
 .backups/
 *.log
+cache/
+projects/

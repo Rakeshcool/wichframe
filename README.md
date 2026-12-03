@@ -10,6 +10,7 @@ Built with Tauri 2, Rust, React, TypeScript, and SQLite.
 - Virtualized, zoomable filmstrip with exact frame and timecode readouts.
 - Point and range feedback with categories, comments, status, and optional frame screenshots.
 - Local project storage with automatic SQLite backups.
+- Configurable project and frame-cache locations with one-click returns to the defaults.
 - JSON, CSV, and PDF exports for handing review notes to another tool or person.
 - Bundled FFmpeg and FFprobe sidecars, so a separate FFmpeg installation is not required.
 
@@ -54,7 +55,7 @@ npm run typecheck
 npm run build
 ```
 
-Projects, media indexes, thumbnails, and screenshots are stored under `%APPDATA%\app.wichframe.desktop`. Source videos are referenced in place and are not copied into the project.
+Projects are stored under `%APPDATA%\app.wichframe.desktop\projects` by default, and frame indexes and thumbnails under `%APPDATA%\app.wichframe.desktop\cache`. Both folders can be changed from Settings; if a custom folder is missing or disconnected, Settings marks it as unavailable and still allows returning to the default. Source videos are referenced in place and are not copied into the project.
 
 FFmpeg and FFprobe live in `src-tauri/binaries`. The executables are not stored in Git; `npm run fetch:ffmpeg` downloads the pinned LGPL build and verifies the archive and both binaries before installing them. Their license and build provenance are recorded in `src-tauri/licenses`.
 

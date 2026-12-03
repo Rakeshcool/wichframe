@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::AppError;
 use crate::project::model::{IndexingStatus, MediaAsset, Rational};
-use crate::project::store::ProjectStore;
+use crate::settings;
 use crate::storage;
 
 pub const INDEX_FILE_NAME: &str = "index.json";
@@ -104,7 +104,7 @@ pub struct CacheDirs {
 }
 
 pub fn cache_dirs(app: &AppHandle, media: &MediaAsset) -> Result<CacheDirs, AppError> {
-    let root = ProjectStore::new(app)?.root().join("cache").join(&media.id);
+    let root = settings::cache_root(app)?.join(&media.id);
 
     Ok(CacheDirs {
         thumbnails: root.join(THUMBNAIL_DIR_NAME),

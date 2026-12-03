@@ -54,6 +54,9 @@ export function TopBar() {
   const setExportDialogOpen = useWorkspaceStore(
     (state) => state.setExportDialogOpen,
   );
+  const setSettingsDialogOpen = useWorkspaceStore(
+    (state) => state.setSettingsDialogOpen,
+  );
   const closeProject = useWorkspaceStore((state) => state.closeProject);
 
   const media = project?.media ?? null;
@@ -131,6 +134,9 @@ export function TopBar() {
 
       <div className="flex items-center gap-2">
         <SaveStatus />
+        <Button size="sm" variant="ghost" onClick={() => setSettingsDialogOpen(true)}>
+          Settings
+        </Button>
         <Button size="sm" onClick={() => setDialogOpen(true)}>
           New
         </Button>

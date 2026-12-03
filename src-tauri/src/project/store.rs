@@ -13,6 +13,7 @@ const RECENTS_FILE_NAME: &str = "recent-projects.json";
 
 pub struct ProjectStore {
     root: PathBuf,
+    projects: PathBuf,
 }
 
 impl ProjectStore {
@@ -21,15 +22,20 @@ impl ProjectStore {
             .path()
             .app_data_dir()
             .map_err(|error| AppError::Io(error.to_string()))?;
+        let projects = crate::settings::project_root(app)?;
 
-        Self::with_root(root)
+        Self::with_dirs(root, projects)
     }
 
+    #[cfg(test)]
     pub fn with_root(root: PathBuf) -> Result<Self, AppError> {
-        let store = Self { root };
-        storage::ensure_dir(&store.projects_dir())?;
+        let projects = root.join("projects");
 
-        Ok(store)
+        Self::with_dirs(root, projects)
+    }
+
+    fn with_dirs(root: PathBuf, projects: PathBuf) -> Result<Self, AppError> {
+        Ok(Self { root, projects })
     }
 
     pub fn root(&self) -> &Path {
@@ -37,7 +43,7 @@ impl ProjectStore {
     }
 
     pub fn projects_dir(&self) -> PathBuf {
-        self.root.join("projects")
+        self.projects.clone()
     }
 
     pub fn project_dir(&self, id: &str) -> PathBuf {
@@ -56,6 +62,7 @@ impl ProjectStore {
         let project = Project::new(validated_name(name)?);
         let path = self.project_file(&project.id);
 
+        storage::ensure_dir(&self.projects_dir())?;
         sqlite::save(&path, &project)?;
 
         Ok(project)
@@ -186,6 +193,15 @@ mod tests {
         let store = ProjectStore::with_root(root.clone()).expect("store should open");
 
         (store, root)
+    }
+
+    #[test]
+    fn store_opens_without_creating_its_project_directory() {
+        let root = std::env::temp_dir().join(format!("wichframe-missing-store-{}", Uuid::new_v4()));
+        let store = ProjectStore::with_root(root.clone()).expect("store should open");
+
+        assert!(!root.exists());
+        assert!(store.recents().expect("recents should load").is_empty());
     }
 
     #[test]
