@@ -20,18 +20,23 @@ Built with Tauri 2, Rust, React, TypeScript, and SQLite.
 - Rust 1.77.2+ with the MSVC toolchain.
 - The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), including WebView2 and WiX for MSI packaging.
 
-## Setup
+## Setup and prerequisites
+
+From an elevated PowerShell in the repository root, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install.ps1
+```
+
+The installer installs the Windows prerequisites, npm packages, Rust crates, and the pinned FFmpeg sidecars.
+
+Or set up manually:
 
 ```bash
 git clone https://github.com/Rakeshcool/wichframe.git
 cd wichframe
 npm install
-```
-
-Or install the Windows prerequisites and project dependencies with an elevated PowerShell session:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install.ps1
+npm run fetch:ffmpeg
 ```
 
 Start the desktop app:
@@ -51,7 +56,7 @@ npm run build
 
 Projects, media indexes, thumbnails, and screenshots are stored under `%APPDATA%\app.wichframe.desktop`. Source videos are referenced in place and are not copied into the project.
 
-FFmpeg and FFprobe live in `src-tauri/binaries`. The executables are not stored in Git; add local copies before packaging. Their license and build provenance are recorded in `src-tauri/licenses`.
+FFmpeg and FFprobe live in `src-tauri/binaries`. The executables are not stored in Git; `npm run fetch:ffmpeg` downloads the pinned LGPL build and verifies the archive and both binaries before installing them. Their license and build provenance are recorded in `src-tauri/licenses`.
 
 ## Testing
 

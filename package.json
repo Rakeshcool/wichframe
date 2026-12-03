@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "verify:installed": "node scripts/verify-installed-smoke.mjs",
+    "fetch:ffmpeg": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-ffmpeg.ps1",
     "test:watch": "vitest",
     "preview": "vite preview",
     "tauri": "tauri",

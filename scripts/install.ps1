@@ -126,12 +126,8 @@ if ($LASTEXITCODE -ne 0) {
     throw "cargo fetch failed."
 }
 
-$ffmpeg = Join-Path $repoRoot "src-tauri\binaries\ffmpeg-x86_64-pc-windows-msvc.exe"
-$ffprobe = Join-Path $repoRoot "src-tauri\binaries\ffprobe-x86_64-pc-windows-msvc.exe"
-
-if (-not (Test-Path $ffmpeg) -or -not (Test-Path $ffprobe)) {
-    Write-Warning "FFmpeg sidecars are missing. Add ffmpeg.exe and ffprobe.exe to src-tauri\binaries before packaging."
-}
+Write-Step "Verifying FFmpeg sidecars"
+& (Join-Path $PSScriptRoot "fetch-ffmpeg.ps1")
 
 Write-Step "Dependencies installed"
 Write-Host "Run: npm run tauri:dev"
