@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Core and dialog permissions for the Wichframe main window",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default"]
+}

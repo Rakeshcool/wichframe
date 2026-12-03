@@ -1,0 +1,9 @@
+FFmpeg n8.1.4 LGPL static build for Windows x64
+Build archive: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-8.1.zip
+Corresponding FFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/n8.1.4
+Build scripts: https://github.com/BtbN/FFmpeg-Builds
+Downloaded: 2026-12-03
+Archive SHA-256: eee5269940101b6f5b8474edc04422d91c0d82511aa74b8980941ae91e029c51
+ffmpeg.exe SHA-256: 8965cba9e2bd199234a76853726b962ed74c2d4ff841d7fdceb67ac48b071d0a
+ffprobe.exe SHA-256: c0a7af1089cf8efd248973b5c15a5a3521d72e13fe5fa3cb7aa4ffb137cee10c
+License: GNU Lesser General Public License v3 (see FFMPEG-LICENSE.txt)
