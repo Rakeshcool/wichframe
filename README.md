@@ -4,6 +4,13 @@ Wichframe is a frame-accurate video review desktop app for Windows. Import a cli
 
 Built with Tauri 2, Rust, React, TypeScript, and SQLite.
 
+## Quick start
+
+Download the prebuilt Windows binary from the [latest GitHub release](https://github.com/Rakeshcool/wichframe/releases/latest). No Node.js or Rust installation is required.
+
+- **Installer:** run `Wichframe_0.1.0_x64_en-US.msi`. This is the simplest option.
+- **Portable:** extract `Wichframe_0.1.0_portable_x64.zip`, keep the included files together, and run `wichframe.exe`.
+
 ## Features
 
 - Frame-by-frame indexing from decoded presentation timestamps, with one thumbnail per source frame.
@@ -14,7 +21,7 @@ Built with Tauri 2, Rust, React, TypeScript, and SQLite.
 - JSON, CSV, and PDF exports for handing review notes to another tool or person.
 - Bundled FFmpeg and FFprobe sidecars, so a separate FFmpeg installation is not required.
 
-## Requirements
+## Requirements for building from source
 
 - Windows 10 or 11, x64.
 - Node.js 20.19+ and npm.
