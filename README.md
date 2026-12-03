@@ -28,6 +28,12 @@ cd wichframe
 npm install
 ```
 
+Or install the Windows prerequisites and project dependencies with an elevated PowerShell session:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install.ps1
+```
+
 Start the desktop app:
 
 ```bash
