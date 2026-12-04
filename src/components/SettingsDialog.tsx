@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useDialogFocus } from "@/lib/dialogFocus";
 import * as ipc from "@/lib/ipc";
+import {
+  previewQualityOption,
+  previewQualityOptions,
+} from "@/lib/previewQuality";
 import { useWorkspaceStore } from "@/store/workspace";
 import type { IpcError } from "@/lib/ipc";
 import type { AppSettings } from "@/types/project";
@@ -107,11 +111,23 @@ function DirectorySetting({
 export function SettingsDialog() {
   const open = useWorkspaceStore((state) => state.settingsDialogOpen);
   const setOpen = useWorkspaceStore((state) => state.setSettingsDialogOpen);
+  const previewQuality = useWorkspaceStore((state) => state.previewQuality);
+  const previewQualities = useWorkspaceStore(
+    (state) => state.previewQualities,
+  );
+  const setPreviewQuality = useWorkspaceStore(
+    (state) => state.setPreviewQuality,
+  );
+  const purgeCache = useWorkspaceStore((state) => state.purgeCache);
+  const indexing = useWorkspaceStore(
+    (state) => state.indexProgress?.status === "indexing",
+  );
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<IpcError | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [confirmingPurge, setConfirmingPurge] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useDialogFocus(open, panelRef, () => setOpen(false));
@@ -125,6 +141,7 @@ export function SettingsDialog() {
     setLoading(true);
     setError(null);
     setStatus(null);
+    setConfirmingPurge(false);
 
     ipc
       .getSettings()
@@ -212,11 +229,30 @@ export function SettingsDialog() {
     }
   };
 
+  const purge = async () => {
+    setWorking(true);
+    setError(null);
+    setStatus(null);
+
+    const purged = await purgeCache();
+
+    setWorking(false);
+    setConfirmingPurge(false);
+
+    if (purged) {
+      setStatus(
+        "Cache purged. Cached frame thumbnails and indexes were removed for every preview quality.",
+      );
+    }
+  };
+
   const disabled = loading || working;
   const usingDefaultProject =
     settings !== null && settings.projectDir === settings.defaultProjectDir;
   const usingDefaultCache =
     settings !== null && settings.cacheDir === settings.defaultCacheDir;
+  const previewOptions = previewQualityOptions(previewQualities);
+  const previewOption = previewQualityOption(previewQuality, previewQualities);
 
   return (
     <div
@@ -276,6 +312,101 @@ export function SettingsDialog() {
             onChoose={() => void chooseFolder("cache")}
             onUseDefault={() => void restoreDefault("cache")}
           />
+
+          <div className="h-px bg-edge" />
+
+          <section>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-[11px] font-medium text-muted">
+                  Preview quality
+                </h3>
+                <p className="mt-0.5 text-[10px] text-faint">
+                  Filmstrip thumbnails are generated at this height. Lower
+                  quality uses less disk and keeps previews lighter.
+                </p>
+              </div>
+              <span className="shrink-0 rounded border border-edge bg-raised px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                {previewOption.height === null
+                  ? previewOption.label
+                  : `${previewOption.height} px`}
+              </span>
+            </div>
+
+            <div className="mt-2 grid grid-cols-4 gap-1.5">
+              {previewOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={option.value === previewQuality}
+                  onClick={() => void setPreviewQuality(option.value)}
+                  disabled={working || indexing}
+                  className={`rounded-md border px-2 py-1.5 text-left transition-colors disabled:opacity-40 ${
+                    option.value === previewQuality
+                      ? "border-[#5b8cff] bg-[#16203a] text-ink"
+                      : "border-edge bg-canvas text-muted hover:border-edge-strong hover:text-ink"
+                  }`}
+                >
+                  <span className="block text-[11px]">{option.label}</span>
+                  {option.height === null ? null : (
+                    <span className="block font-mono text-[10px] text-faint">
+                      {option.height} px
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <p className="mt-2 text-[10px] text-faint">
+              Every quality keeps its own thumbnails, so switching back to one
+              that was already indexed is instant. A new quality re-indexes the
+              open video in the background.
+            </p>
+          </section>
+
+          <div className="h-px bg-edge" />
+
+          <section>
+            <h3 className="text-[11px] font-medium text-muted">
+              Cached frames
+            </h3>
+            <p className="mt-0.5 text-[10px] text-faint">
+              Removes only Wichframe's stored thumbnails and frame indexes for
+              every project and every preview quality. Other files in the cache
+              folder are left alone, source videos are not touched, and the open
+              video re-indexes at the current quality.
+            </p>
+
+            {confirmingPurge ? (
+              <div className="mt-2 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void purge()}
+                  disabled={disabled || indexing}
+                >
+                  Confirm purge
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setConfirmingPurge(false)}
+                  disabled={disabled}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                className="mt-2"
+                onClick={() => setConfirmingPurge(true)}
+                disabled={disabled || indexing}
+              >
+                Purge cache
+              </Button>
+            )}
+          </section>
 
           {error ? (
             <p

@@ -25,6 +25,15 @@ export function settingsFixture(
     defaultProjectDir,
     cacheDirAvailable: true,
     projectDirAvailable: true,
+    previewQuality: "full",
+    previewQualities: [
+      { quality: "full", height: 120 },
+      { quality: "half", height: 60 },
+      { quality: "third", height: 40 },
+      { quality: "quarter", height: 30 },
+    ],
+    pdfQuality: "high",
+    pdfImageFormat: "jpeg",
     ...overrides,
   };
 }
@@ -41,6 +50,9 @@ export function createIpcMock() {
     setProjectDir: vi.fn(async (projectDir: string | null) =>
       settingsFixture(undefined, projectDir ?? undefined),
     ),
+    setPreviewQuality: vi.fn(async () => settingsFixture()),
+    setPdfPreferences: vi.fn(async () => settingsFixture()),
+    purgeCache: vi.fn(async () => settingsFixture()),
     pickDirectory: vi.fn(async () => null),
     listRecentProjects: vi.fn(async () => []),
     subscribeToWorkspaceEvents: vi.fn(async () => []),

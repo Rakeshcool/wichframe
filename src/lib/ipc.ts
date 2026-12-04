@@ -15,6 +15,9 @@ import type {
   IndexMediaResult,
   MediaSourceStatus,
   OpenProjectResult,
+  PdfImageFormat,
+  PdfQuality,
+  PreviewQuality,
   Project,
   ProjectSummary,
 } from "@/types/project";
@@ -93,6 +96,23 @@ export function setCacheDir(cacheDir: string | null): Promise<AppSettings> {
 
 export function setProjectDir(projectDir: string | null): Promise<AppSettings> {
   return call<AppSettings>("set_project_dir", { projectDir });
+}
+
+export function setPreviewQuality(
+  quality: PreviewQuality,
+): Promise<AppSettings> {
+  return call<AppSettings>("set_preview_quality", { quality });
+}
+
+export function setPdfPreferences(
+  quality: PdfQuality,
+  imageFormat: PdfImageFormat,
+): Promise<AppSettings> {
+  return call<AppSettings>("set_pdf_preferences", { quality, imageFormat });
+}
+
+export function purgeCache(): Promise<AppSettings> {
+  return call<AppSettings>("purge_cache");
 }
 
 export function createProject(name: string): Promise<OpenProjectResult> {

@@ -2,7 +2,56 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useDialogFocus } from "@/lib/dialogFocus";
 import { useWorkspaceStore } from "@/store/workspace";
-import type { ExportFormat } from "@/types/project";
+import type {
+  ExportFormat,
+  PdfImageFormat,
+  PdfQuality,
+} from "@/types/project";
+
+const PDF_QUALITIES: Array<{
+  id: PdfQuality;
+  title: string;
+  description: string;
+}> = [
+  {
+    id: "high",
+    title: "High - 1080p",
+    description:
+      "Screenshots keep up to 1080 px on the short side. Sharpest, largest file.",
+  },
+  {
+    id: "medium",
+    title: "Medium - 720p",
+    description: "Up to 720 px on the short side. Crisp with a smaller file.",
+  },
+  {
+    id: "low",
+    title: "Low - 480p",
+    description: "Up to 480 px on the short side. Good for quick reviews.",
+  },
+  {
+    id: "ultra_low",
+    title: "Ultra low - 240p",
+    description: "Up to 240 px on the short side. Smallest file, softest images.",
+  },
+];
+
+const IMAGE_FORMATS: Array<{
+  id: PdfImageFormat;
+  title: string;
+  description: string;
+}> = [
+  {
+    id: "png",
+    title: "PNG - lossless",
+    description: "Keeps every pixel exactly. Largest file.",
+  },
+  {
+    id: "jpeg",
+    title: "JPEG - smaller",
+    description: "Much smaller file with slight compression artifacts.",
+  },
+];
 
 const FORMATS: Array<{
   id: ExportFormat;
@@ -26,6 +75,48 @@ const FORMATS: Array<{
   },
 ];
 
+function SelectRow<T extends string>({
+  id,
+  label,
+  description,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  description: string;
+  value: T;
+  options: Array<{ id: T; title: string }>;
+  disabled: boolean;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-muted">
+      <label htmlFor={id} className="min-w-0">
+        {label}
+        <span className="mt-0.5 block text-[10px] leading-snug text-faint">
+          {description}
+        </span>
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value as T)}
+        className="shrink-0 rounded-md border border-edge bg-raised px-2 py-1 text-[11px] text-ink disabled:opacity-50"
+      >
+        {options.map((entry) => (
+          <option key={entry.id} value={entry.id}>
+            {entry.title}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function ExportDialog() {
   const open = useWorkspaceStore((state) => state.exportDialogOpen);
   const setOpen = useWorkspaceStore((state) => state.setExportDialogOpen);
@@ -36,6 +127,11 @@ export function ExportDialog() {
   const [format, setFormat] = useState<ExportFormat>("pdf");
   const [includeResolved, setIncludeResolved] = useState(true);
   const [includeScreenshots, setIncludeScreenshots] = useState(true);
+  const pdfQuality = useWorkspaceStore((state) => state.pdfQuality);
+  const pdfImageFormat = useWorkspaceStore((state) => state.pdfImageFormat);
+  const setPdfPreferences = useWorkspaceStore(
+    (state) => state.setPdfPreferences,
+  );
   const panelRef = useRef<HTMLDivElement>(null);
 
   useDialogFocus(open && project !== null, panelRef, () => setOpen(false));
@@ -126,6 +222,39 @@ export function ExportDialog() {
             Include captured screenshots
           </label>
 
+          {format === "pdf" ? (
+            <>
+              <SelectRow
+                id="pdf-quality"
+                label="Screenshot quality"
+                description={
+                  PDF_QUALITIES.find((entry) => entry.id === pdfQuality)
+                    ?.description ?? ""
+                }
+                value={pdfQuality}
+                options={PDF_QUALITIES}
+                disabled={!includeScreenshots}
+                onChange={(value) =>
+                  void setPdfPreferences(value, pdfImageFormat)
+                }
+              />
+              <SelectRow
+                id="pdf-image-format"
+                label="Screenshot format"
+                description={`${
+                  IMAGE_FORMATS.find((entry) => entry.id === pdfImageFormat)
+                    ?.description ?? ""
+                } JPEG and WebP screenshots are decoded automatically.`}
+                value={pdfImageFormat}
+                options={IMAGE_FORMATS}
+                disabled={!includeScreenshots}
+                onChange={(value) =>
+                  void setPdfPreferences(pdfQuality, value)
+                }
+              />
+            </>
+          ) : null}
+
           {included === 0 ? (
             <p
               role="status"
@@ -149,6 +278,8 @@ export function ExportDialog() {
               void exportProject(format, {
                 includeResolved,
                 includeScreenshots,
+                pdfQuality,
+                pdfImageFormat,
               })
             }
           >

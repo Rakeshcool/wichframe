@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::error::AppError;
 use crate::tools;
 
-use super::{FrameRecord, THUMBNAIL_DIGITS, THUMBNAIL_EXTENSION, THUMBNAIL_HEIGHT};
+use super::{FrameRecord, THUMBNAIL_DIGITS, THUMBNAIL_EXTENSION};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const DIAGNOSTIC_LINES: usize = 6;
@@ -23,6 +23,7 @@ pub struct DecodeResult {
 pub fn decode_frames<F>(
     source: &Path,
     thumbnail_dir: &Path,
+    thumbnail_height: u32,
     mut on_progress: F,
 ) -> Result<DecodeResult, AppError>
 where
@@ -36,7 +37,7 @@ where
         .to_string_lossy()
         .to_string();
 
-    let filter = format!("showinfo,scale=-2:{THUMBNAIL_HEIGHT}:flags=bicubic");
+    let filter = format!("showinfo,scale=-2:{thumbnail_height}:flags=bicubic");
     let source_text = source.to_string_lossy().to_string();
 
     let mut child = Command::new(tools::ffmpeg())
@@ -159,6 +160,7 @@ fn number_after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::THUMBNAIL_HEIGHT;
     use super::*;
 
     #[test]
@@ -213,7 +215,8 @@ mod tests {
 
         std::fs::create_dir_all(&thumbnails).expect("thumbnail directory should be created");
 
-        let decoded = decode_frames(&clip, &thumbnails, |_| {}).expect("decode should succeed");
+        let decoded = decode_frames(&clip, &thumbnails, THUMBNAIL_HEIGHT, |_| {})
+            .expect("decode should succeed");
 
         assert!(decoded.succeeded, "ffmpeg should finish cleanly");
         assert!(!decoded.holes, "every presentation frame should be reported");

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde::Serialize;
@@ -93,22 +94,52 @@ pub fn delete_annotation(
 ) -> Result<Project, AppError> {
     let store = ProjectStore::new(&app)?;
 
-    let (project, path) = {
+    let (project, path, project_id, orphaned) = {
         let mut open = state.open.lock().map_err(|_| AppError::StateLock)?;
         let open_project = open.as_mut().ok_or(AppError::NoOpenProject)?;
+        let removed = open_project
+            .project
+            .annotations
+            .iter()
+            .find(|annotation| annotation.id == annotation_id)
+            .cloned();
 
         open_project
             .project
             .annotations
             .retain(|annotation| annotation.id != annotation_id);
+        let orphaned = orphaned_screenshot(&open_project.project.annotations, removed.as_ref());
         open_project.project.updated_at = now_rfc3339();
 
-        (open_project.project.clone(), open_project.path.clone())
+        (
+            open_project.project.clone(),
+            open_project.path.clone(),
+            open_project.project.id.clone(),
+            orphaned,
+        )
     };
 
     session::save_open(&app, &store, &path, &project)?;
 
+    if let Some(screenshot) = orphaned {
+        let directory = store.project_dir(&project_id).join("screenshots");
+        let _ = storage::remove_within(&directory, Path::new(&screenshot));
+    }
+
     Ok(project)
+}
+
+fn orphaned_screenshot(annotations: &[Annotation], removed: Option<&Annotation>) -> Option<String> {
+    let path = removed?.screenshot_path.clone()?;
+    let still_used = annotations
+        .iter()
+        .any(|annotation| annotation.screenshot_path.as_deref() == Some(path.as_str()));
+
+    if still_used {
+        None
+    } else {
+        Some(path)
+    }
 }
 
 #[tauri::command]
@@ -215,4 +246,57 @@ pub fn capture_frame(
     }
 
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::model::{AnnotationKind, AnnotationStatus};
+
+    fn annotation(id: &str, screenshot: Option<&str>) -> Annotation {
+        Annotation {
+            id: id.to_string(),
+            project_id: "project".to_string(),
+            media_id: "media".to_string(),
+            kind: AnnotationKind::Point,
+            start_frame_index: 0,
+            end_frame_index: 0,
+            start_pts: "0".to_string(),
+            end_pts: "0".to_string(),
+            category_id: "general-feedback".to_string(),
+            comment: "note".to_string(),
+            status: AnnotationStatus::Open,
+            priority: None,
+            screenshot_path: screenshot.map(str::to_string),
+            screenshot_frame_index: screenshot.map(|_| 0),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn orphaned_screenshot_returns_the_removed_file() {
+        let removed = annotation("gone", Some("C:/project/screenshots/a.png"));
+
+        assert_eq!(
+            orphaned_screenshot(&[], Some(&removed)),
+            Some("C:/project/screenshots/a.png".to_string())
+        );
+    }
+
+    #[test]
+    fn orphaned_screenshot_keeps_files_another_entry_still_uses() {
+        let removed = annotation("gone", Some("C:/project/screenshots/a.png"));
+        let kept = annotation("kept", Some("C:/project/screenshots/a.png"));
+
+        assert_eq!(orphaned_screenshot(&[kept], Some(&removed)), None);
+    }
+
+    #[test]
+    fn orphaned_screenshot_ignores_entries_without_a_screenshot() {
+        let removed = annotation("gone", None);
+
+        assert_eq!(orphaned_screenshot(&[], Some(&removed)), None);
+        assert_eq!(orphaned_screenshot(&[], None), None);
+    }
 }

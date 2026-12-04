@@ -6,12 +6,73 @@ use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::export::{PdfImageFormat, PdfQuality};
 use crate::index::IndexState;
 use crate::storage;
 
 pub const CACHE_DIR_NAME: &str = "cache";
 pub const PROJECTS_DIR_NAME: &str = "projects";
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewQuality {
+    Full,
+    Half,
+    Third,
+    Quarter,
+}
+
+impl PreviewQuality {
+    pub const ALL: [PreviewQuality; 4] = [
+        PreviewQuality::Full,
+        PreviewQuality::Half,
+        PreviewQuality::Third,
+        PreviewQuality::Quarter,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PreviewQuality::Full => "full",
+            PreviewQuality::Half => "half",
+            PreviewQuality::Third => "third",
+            PreviewQuality::Quarter => "quarter",
+        }
+    }
+
+    pub fn thumbnail_height(self) -> u32 {
+        match self {
+            PreviewQuality::Full => crate::index::THUMBNAIL_HEIGHT,
+            PreviewQuality::Half => crate::index::THUMBNAIL_HEIGHT / 2,
+            PreviewQuality::Third => crate::index::THUMBNAIL_HEIGHT / 3,
+            PreviewQuality::Quarter => crate::index::THUMBNAIL_HEIGHT / 4,
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "full" => Some(PreviewQuality::Full),
+            "half" => Some(PreviewQuality::Half),
+            "third" => Some(PreviewQuality::Third),
+            "quarter" => Some(PreviewQuality::Quarter),
+            _ => None,
+        }
+    }
+
+    pub fn info(self) -> PreviewQualityInfo {
+        PreviewQualityInfo {
+            quality: self,
+            height: self.thumbnail_height(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewQualityInfo {
+    pub quality: PreviewQuality,
+    pub height: u32,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +83,10 @@ pub struct AppSettings {
     pub default_project_dir: String,
     pub cache_dir_available: bool,
     pub project_dir_available: bool,
+    pub preview_quality: String,
+    pub preview_qualities: Vec<PreviewQualityInfo>,
+    pub pdf_quality: PdfQuality,
+    pub pdf_image_format: PdfImageFormat,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -31,6 +96,19 @@ struct SettingsFile {
     cache_dir: Option<String>,
     #[serde(default)]
     project_dir: Option<String>,
+    #[serde(default)]
+    preview_quality: Option<String>,
+    #[serde(default)]
+    pdf_quality: PdfQuality,
+    #[serde(default)]
+    pdf_image_format: PdfImageFormat,
+}
+
+fn preview_quality_of(file: &SettingsFile) -> PreviewQuality {
+    file.preview_quality
+        .as_deref()
+        .and_then(PreviewQuality::parse)
+        .unwrap_or(PreviewQuality::Full)
 }
 
 fn app_data_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
@@ -92,6 +170,7 @@ pub fn load(app: &AppHandle) -> Result<AppSettings, AppError> {
     let file = read_file(app)?;
     let default_cache = default_cache_dir(app)?;
     let default_project = default_project_dir(app)?;
+    let quality = preview_quality_of(&file);
     let cache = normalize_dir(file.cache_dir).unwrap_or(default_cache.clone());
     let project = normalize_dir(file.project_dir).unwrap_or(default_project.clone());
 
@@ -102,7 +181,128 @@ pub fn load(app: &AppHandle) -> Result<AppSettings, AppError> {
         default_project_dir: default_project.to_string_lossy().to_string(),
         cache_dir_available: available(&cache, &default_cache),
         project_dir_available: available(&project, &default_project),
+        preview_quality: quality.as_str().to_string(),
+        preview_qualities: PreviewQuality::ALL
+            .into_iter()
+            .map(PreviewQuality::info)
+            .collect(),
+        pdf_quality: file.pdf_quality,
+        pdf_image_format: file.pdf_image_format,
     })
+}
+
+pub fn preview_quality(app: &AppHandle) -> Result<PreviewQuality, AppError> {
+    Ok(preview_quality_of(&read_file(app)?))
+}
+
+fn is_quality_dir_name(name: &str) -> bool {
+    PreviewQuality::parse(name).is_some()
+}
+
+fn remove_media_cache_entry(entry: &fs::DirEntry) -> Result<bool, AppError> {
+    let path = entry.path();
+    let name = entry.file_name().to_string_lossy().to_string();
+    let mut touched = false;
+
+    if name.eq_ignore_ascii_case(crate::index::INDEX_FILE_NAME) && path.is_file() {
+        fs::remove_file(&path)?;
+        touched = true;
+    } else if name.eq_ignore_ascii_case(crate::index::THUMBNAIL_DIR_NAME) && path.is_dir() {
+        fs::remove_dir_all(&path)?;
+        touched = true;
+    } else if is_quality_dir_name(&name) && path.is_dir() {
+        let frames = path.join(crate::index::THUMBNAIL_DIR_NAME);
+        let index = path.join(crate::index::INDEX_FILE_NAME);
+
+        if frames.is_dir() {
+            fs::remove_dir_all(&frames)?;
+            touched = true;
+        }
+
+        if index.is_file() {
+            fs::remove_file(&index)?;
+            touched = true;
+        }
+
+        if touched && fs::read_dir(&path)?.next().is_none() {
+            fs::remove_dir(&path)?;
+        }
+    }
+
+    Ok(touched)
+}
+
+fn clear_media_cache(media_dir: &Path) -> Result<(), AppError> {
+    let entries = fs::read_dir(media_dir)?.filter_map(|entry| entry.ok()).collect::<Vec<_>>();
+
+    for entry in &entries {
+        remove_media_cache_entry(entry)?;
+    }
+
+    if fs::read_dir(media_dir)?.next().is_none() {
+        fs::remove_dir(media_dir)?;
+    }
+
+    Ok(())
+}
+
+fn clear_cache_root_at(root: &Path) -> Result<(), AppError> {
+    let entries = fs::read_dir(root)?.filter_map(|entry| entry.ok()).collect::<Vec<_>>();
+
+    for entry in entries {
+        let name = entry.file_name();
+        let path = entry.path();
+
+        if !path.is_dir() || Uuid::parse_str(&name.to_string_lossy()).is_err() {
+            continue;
+        }
+
+        clear_media_cache(&path)?;
+    }
+
+    Ok(())
+}
+
+fn clear_cache_root(app: &AppHandle) -> Result<(), AppError> {
+    let root = cache_root(app)?;
+
+    clear_cache_root_at(&root)?;
+
+    if let Ok(mut cache) = app.state::<IndexState>().cache.lock() {
+        cache.clear();
+    }
+
+    Ok(())
+}
+
+pub fn update_preview_quality(
+    app: &AppHandle,
+    quality: PreviewQuality,
+) -> Result<AppSettings, AppError> {
+    let mut file = read_file(app)?;
+
+    file.preview_quality = Some(quality.as_str().to_string());
+    storage::write_json(&settings_file(app)?, &file)?;
+
+    if let Ok(mut cache) = app.state::<IndexState>().cache.lock() {
+        cache.clear();
+    }
+
+    load(app)
+}
+
+pub fn update_pdf_preferences(
+    app: &AppHandle,
+    quality: PdfQuality,
+    image_format: PdfImageFormat,
+) -> Result<AppSettings, AppError> {
+    let mut file = read_file(app)?;
+
+    file.pdf_quality = quality;
+    file.pdf_image_format = image_format;
+    storage::write_json(&settings_file(app)?, &file)?;
+
+    load(app)
 }
 
 pub fn cache_root(app: &AppHandle) -> Result<PathBuf, AppError> {
@@ -203,6 +403,34 @@ pub fn set_project_dir(
     update_project_dir(&app, project_dir)
 }
 
+#[tauri::command]
+pub fn set_preview_quality(
+    app: AppHandle,
+    quality: String,
+) -> Result<AppSettings, AppError> {
+    let parsed = PreviewQuality::parse(&quality).ok_or_else(|| {
+        AppError::InvalidSettings(format!("unknown preview quality: {quality}"))
+    })?;
+
+    update_preview_quality(&app, parsed)
+}
+
+#[tauri::command]
+pub fn set_pdf_preferences(
+    app: AppHandle,
+    quality: PdfQuality,
+    image_format: PdfImageFormat,
+) -> Result<AppSettings, AppError> {
+    update_pdf_preferences(&app, quality, image_format)
+}
+
+#[tauri::command]
+pub fn purge_cache(app: AppHandle) -> Result<AppSettings, AppError> {
+    clear_cache_root(&app)?;
+
+    load(&app)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +453,127 @@ mod tests {
 
         assert!(available(&missing, &missing));
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn preview_quality_maps_to_thumbnail_heights() {
+        assert_eq!(PreviewQuality::Full.thumbnail_height(), 120);
+        assert_eq!(PreviewQuality::Half.thumbnail_height(), 60);
+        assert_eq!(PreviewQuality::Third.thumbnail_height(), 40);
+        assert_eq!(PreviewQuality::Quarter.thumbnail_height(), 30);
+        assert_eq!(
+            PreviewQuality::ALL.map(PreviewQuality::thumbnail_height),
+            [120, 60, 40, 30]
+        );
+        assert_eq!(
+            PreviewQuality::ALL.map(|quality| quality.info().height),
+            [120, 60, 40, 30]
+        );
+    }
+
+    #[test]
+    fn preview_quality_info_serializes_heights_for_the_frontend() {
+        let info = serde_json::to_string(&PreviewQuality::Half.info()).expect("info json");
+        let all = serde_json::to_string(&PreviewQuality::ALL.map(PreviewQuality::info))
+            .expect("all json");
+
+        assert_eq!(info, "{\"quality\":\"half\",\"height\":60}");
+        assert!(all.contains("{\"quality\":\"full\",\"height\":120}"));
+        assert!(all.contains("{\"quality\":\"quarter\",\"height\":30}"));
+    }
+
+    #[test]
+    fn preview_quality_parses_stored_names() {
+        assert_eq!(PreviewQuality::parse(" Half "), Some(PreviewQuality::Half));
+        assert_eq!(
+            PreviewQuality::parse("QUARTER"),
+            Some(PreviewQuality::Quarter)
+        );
+        assert_eq!(PreviewQuality::parse("ultra"), None);
+    }
+
+    #[test]
+    fn pdf_preferences_default_and_parse_from_settings() {
+        let blank: SettingsFile =
+            serde_json::from_str("{}").expect("blank settings should parse");
+
+        assert_eq!(blank.pdf_quality, PdfQuality::High);
+        assert_eq!(blank.pdf_image_format, PdfImageFormat::Jpeg);
+
+        let stored: SettingsFile = serde_json::from_str(
+            r#"{"pdfQuality":"low","pdfImageFormat":"png"}"#,
+        )
+        .expect("stored preferences should parse");
+
+        assert_eq!(stored.pdf_quality, PdfQuality::Low);
+        assert_eq!(stored.pdf_image_format, PdfImageFormat::Png);
+        assert_eq!(
+            serde_json::to_string(&stored).expect("settings json"),
+            r#"{"cacheDir":null,"projectDir":null,"previewQuality":null,"pdfQuality":"low","pdfImageFormat":"png"}"#
+        );
+    }
+
+    #[test]
+    fn missing_preview_quality_defaults_to_full() {
+        assert_eq!(preview_quality_of(&SettingsFile::default()), PreviewQuality::Full);
+    }
+
+    fn write_file(path: &Path, contents: &str) {
+        fs::create_dir_all(path.parent().expect("parent")).expect("parent dir");
+        fs::write(path, contents).expect("file written");
+    }
+
+    fn temp_cache_root() -> PathBuf {
+        std::env::temp_dir().join(format!("wichframe-purge-{}", Uuid::new_v4()))
+    }
+
+    #[test]
+    fn purge_removes_only_wichframe_cache_entries() {
+        let root = temp_cache_root();
+        let media = root.join(Uuid::new_v4().to_string());
+
+        write_file(&media.join("full/frames/000001.jpg"), "full frame");
+        write_file(&media.join("full/index.json"), "{}");
+        write_file(&media.join("half/frames/000001.jpg"), "half frame");
+        write_file(&media.join("frames/000001.jpg"), "legacy frame");
+        write_file(&media.join("index.json"), "{}");
+
+        let shared = root.join(Uuid::new_v4().to_string());
+
+        write_file(&shared.join("full/frames/000001.jpg"), "frame");
+        write_file(&shared.join("notes.txt"), "keep me");
+
+        let unrelated = root.join("my-cache");
+
+        write_file(&unrelated.join("data.bin"), "keep me too");
+
+        clear_cache_root_at(&root).expect("purge should succeed");
+
+        assert!(!media.exists(), "a pure cache folder is removed");
+        assert!(shared.join("notes.txt").is_file());
+        assert!(!shared.join("full").exists());
+        assert!(unrelated.join("data.bin").is_file());
+        assert!(!unrelated.join("full").exists());
+
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn purge_keeps_unknown_files_inside_a_quality_folder() {
+        let root = temp_cache_root();
+        let media = root.join(Uuid::new_v4().to_string());
+
+        write_file(&media.join("full/frames/000001.jpg"), "frame");
+        write_file(&media.join("full/index.json"), "{}");
+        write_file(&media.join("full/keep.txt"), "user file");
+
+        clear_cache_root_at(&root).expect("purge should succeed");
+
+        assert!(media.join("full/keep.txt").is_file());
+        assert!(!media.join("full/frames").exists());
+        assert!(!media.join("full/index.json").exists());
+
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

@@ -10,13 +10,14 @@ Built with Tauri 2, Rust, React, TypeScript, and SQLite.
 
 Download the prebuilt Windows binary from the [latest GitHub release](https://github.com/Rakeshcool/wichframe/releases/latest). No Node.js or Rust installation is required.
 
-- **Installer:** run `Wichframe_0.1.0_x64_en-US.msi`. This is the simplest option.
-- **Portable:** extract `Wichframe_0.1.0_portable_x64.zip`, keep the included files together, and run `wichframe.exe`.
+- **Installer:** run `Wichframe_0.2.0_x64_en-US.msi`. This is the simplest option.
+- **Portable:** extract `Wichframe_0.2.0_portable_x64.zip`, keep the included files together, and run `wichframe.exe`.
 
 ## Features
 
 - Frame-by-frame indexing from decoded presentation timestamps, with one thumbnail per source frame.
 - Virtualized, zoomable filmstrip with exact frame and timecode readouts.
+- Filmstrip preview quality cycling through full, half, third, and quarter heights. Each level keeps its own cached thumbnails, so switching back to a generated level is instant, and a Purge cache action in Settings clears every stored level.
 - Point and range feedback with categories, comments, status, and optional frame screenshots.
 - Local project storage with automatic SQLite backups.
 - Configurable project and frame-cache locations with one-click returns to the defaults.

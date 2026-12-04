@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { formatDuration } from "@/lib/format";
+import { previewQualityOptions } from "@/lib/previewQuality";
 import { useWorkspaceStore } from "@/store/workspace";
-import type { IndexingStatus } from "@/types/project";
+import type { IndexingStatus, PreviewQuality } from "@/types/project";
 
 const MIN_CELL_WIDTH = 16;
 const MAX_CELL_WIDTH = 220;
@@ -25,16 +33,16 @@ interface FrameCellProps {
   src: string;
   timecode: string;
   selected: boolean;
-  onActivate: () => void;
+  onSelect: (index: number) => void;
 }
 
-function FrameCell({
+const FrameCell = memo(function FrameCell({
   index,
   width,
   src,
   timecode,
   selected,
-  onActivate,
+  onSelect,
 }: FrameCellProps) {
   const [failed, setFailed] = useState(false);
   const showLabel = width >= LABEL_MIN_CELL_WIDTH - 1;
@@ -45,7 +53,7 @@ function FrameCell({
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          onActivate();
+          onSelect(index);
         }
       }}
       title={`Frame ${index}`}
@@ -81,7 +89,7 @@ function FrameCell({
       ) : null}
     </button>
   );
-}
+});
 
 export function Filmstrip() {
   const project = useWorkspaceStore((state) => state.project);
@@ -98,11 +106,21 @@ export function Filmstrip() {
     (state) => state.selectAnnotation,
   );
   const startIndexing = useWorkspaceStore((state) => state.startIndexing);
+  const previewQuality = useWorkspaceStore((state) => state.previewQuality);
+  const previewQualities = useWorkspaceStore(
+    (state) => state.previewQualities,
+  );
+  const setPreviewQuality = useWorkspaceStore(
+    (state) => state.setPreviewQuality,
+  );
 
   const media = project?.media ?? null;
+  const previewOptions = previewQualityOptions(previewQualities);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ anchor: number } | null>(null);
+  const pendingMoveRef = useRef<number | null>(null);
+  const moveFrameRef = useRef(0);
   const [cellWidth, setCellWidth] = useState(DEFAULT_CELL_WIDTH);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -227,13 +245,38 @@ export function Filmstrip() {
     return Math.min(frameCount - 1, Math.max(0, index));
   };
 
-  const selectFrame = (index: number) => {
-    if (!seconds) {
+  const selectFrame = useCallback(
+    (index: number) => {
+      if (!seconds) {
+        return;
+      }
+
+      setSelection({ start: index, end: index + 1 });
+      requestSeek(seconds[index]);
+    },
+    [seconds, setSelection, requestSeek],
+  );
+
+  const flushDragMove = () => {
+    moveFrameRef.current = 0;
+    const drag = dragRef.current;
+    const index = pendingMoveRef.current;
+
+    if (!drag || index === null) {
       return;
     }
 
-    setSelection({ start: index, end: index + 1 });
-    requestSeek(seconds[index]);
+    const next = {
+      start: Math.min(drag.anchor, index),
+      end: Math.max(drag.anchor, index) + 1,
+    };
+    const current = useWorkspaceStore.getState().selection;
+
+    if (current && current.start === next.start && current.end === next.end) {
+      return;
+    }
+
+    setSelection(next);
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -250,18 +293,17 @@ export function Filmstrip() {
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-
-    if (!drag || !seconds) {
+    if (!dragRef.current || !seconds) {
       return;
     }
 
-    const index = frameAt(event.clientX);
+    pendingMoveRef.current = frameAt(event.clientX);
 
-    setSelection({
-      start: Math.min(drag.anchor, index),
-      end: Math.max(drag.anchor, index) + 1,
-    });
+    if (moveFrameRef.current) {
+      return;
+    }
+
+    moveFrameRef.current = requestAnimationFrame(flushDragMove);
   };
 
   const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -269,6 +311,13 @@ export function Filmstrip() {
       return;
     }
 
+    if (moveFrameRef.current) {
+      cancelAnimationFrame(moveFrameRef.current);
+      moveFrameRef.current = 0;
+      flushDragMove();
+    }
+
+    pendingMoveRef.current = null;
     dragRef.current = null;
     event.currentTarget.releasePointerCapture(event.pointerId);
 
@@ -338,11 +387,16 @@ export function Filmstrip() {
       category.color,
     ]),
   );
-  const visibleAnnotations = annotations.filter((annotation) =>
-    annotation.startFrameIndex < end &&
-    (annotation.kind === "point"
-      ? annotation.startFrameIndex >= start
-      : annotation.endFrameIndex > start),
+  const visibleAnnotations = useMemo(
+    () =>
+      annotations.filter(
+        (annotation) =>
+          annotation.startFrameIndex < end &&
+          (annotation.kind === "point"
+            ? annotation.startFrameIndex >= start
+            : annotation.endFrameIndex > start),
+      ),
+    [annotations, start, end],
   );
 
   return (
@@ -359,6 +413,27 @@ export function Filmstrip() {
         </span>
 
         <div className="ml-auto flex items-center gap-3">
+          <label className="flex items-center gap-1.5 font-mono text-[10px] text-faint">
+            <span>Preview</span>
+            <select
+              aria-label="Preview quality"
+              value={previewQuality}
+              onChange={(event) =>
+                void setPreviewQuality(event.target.value as PreviewQuality)
+              }
+              disabled={!media || indexing}
+              title="Lower quality re-indexes with smaller thumbnails and uses less disk."
+              className="h-6 rounded border border-edge bg-canvas px-1.5 font-mono text-[10px] text-muted hover:border-edge-strong hover:text-ink disabled:opacity-40"
+            >
+              {previewOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.height === null
+                    ? option.label
+                    : `${option.label} · ${option.height}px`}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             aria-label="Zoom out filmstrip"
@@ -512,7 +587,7 @@ export function Filmstrip() {
                     src={thumbnailUrl(index)}
                     timecode={formatDuration(seconds[index])}
                     selected={inSelection}
-                    onActivate={() => selectFrame(index)}
+                    onSelect={selectFrame}
                   />
                 );
               })}

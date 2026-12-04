@@ -13,6 +13,10 @@ import type {
   FrameIndexSummary,
   IndexingStatus,
   OpenProjectResult,
+  PdfImageFormat,
+  PdfQuality,
+  PreviewQuality,
+  PreviewQualityInfo,
   Project,
   ProjectSummary,
 } from "@/types/project";
@@ -59,6 +63,10 @@ interface WorkspaceState {
   categoryDialogOpen: boolean;
   exportDialogOpen: boolean;
   settingsDialogOpen: boolean;
+  previewQuality: PreviewQuality;
+  previewQualities: PreviewQualityInfo[];
+  pdfQuality: PdfQuality;
+  pdfImageFormat: PdfImageFormat;
   notice: string | null;
   error: IpcError | null;
   frameIndex: FrameIndexSummary | null;
@@ -90,6 +98,12 @@ interface WorkspaceState {
   setDialogOpen: (open: boolean) => void;
   setCategoryDialogOpen: (open: boolean) => void;
   setSettingsDialogOpen: (open: boolean) => void;
+  setPreviewQuality: (quality: PreviewQuality) => Promise<void>;
+  setPdfPreferences: (
+    quality: PdfQuality,
+    imageFormat: PdfImageFormat,
+  ) => Promise<void>;
+  purgeCache: () => Promise<boolean>;
   saveCategory: (input: CategoryInput) => Promise<void>;
   setExportDialogOpen: (open: boolean) => void;
   exportProject: (format: ExportFormat, options: ExportOptions) => Promise<void>;
@@ -99,6 +113,13 @@ interface WorkspaceState {
 
 let eventsAttached = false;
 let seekToken = 0;
+let indexRunToken = 0;
+let qualityWriteChain: Promise<void> = Promise.resolve();
+
+function nextIndexRun(): number {
+  indexRunToken += 1;
+  return indexRunToken;
+}
 
 function selectionOf(annotation: Annotation): FrameSelection {
   return {
@@ -120,6 +141,8 @@ function upsertRecent(
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
   const adoptProject = (result: OpenProjectResult) => {
+    nextIndexRun();
+
     set({
       project: result.project,
       projectPath: result.summary.path,
@@ -141,6 +164,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
   };
 
   const resetMediaState = () => {
+    nextIndexRun();
+
     set({
       frameIndex: null,
       indexProgress: null,
@@ -164,6 +189,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     categoryDialogOpen: false,
     exportDialogOpen: false,
     settingsDialogOpen: false,
+    previewQuality: "full",
+    previewQualities: [],
+    pdfQuality: "high",
+    pdfImageFormat: "jpeg",
     notice: null,
     error: null,
     frameIndex: null,
@@ -181,12 +210,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       }
 
       try {
-        const [appInfo, recentProjects] = await Promise.all([
+        const [appInfo, recentProjects, settings] = await Promise.all([
           ipc.appInfo(),
           ipc.listRecentProjects(),
+          ipc.getSettings(),
         ]);
 
-        set({ appInfo, recentProjects });
+        set({
+          appInfo,
+          recentProjects,
+          previewQuality: settings.previewQuality,
+          previewQualities: settings.previewQualities,
+          pdfQuality: settings.pdfQuality,
+          pdfImageFormat: settings.pdfImageFormat,
+        });
       } catch (error) {
         set({ error: ipc.toIpcError(error) });
       }
@@ -381,6 +418,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     closeProject: async () => {
       try {
         await ipc.closeProject();
+        nextIndexRun();
         set({
           project: null,
           projectPath: null,
@@ -408,8 +446,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         return;
       }
 
+      const run = nextIndexRun();
+
       try {
         const index = await ipc.frameIndex(media.id);
+
+        if (run !== indexRunToken) {
+          return;
+        }
 
         set({ frameIndex: index });
 
@@ -417,6 +461,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           void get().startIndexing();
         }
       } catch (error) {
+        if (run !== indexRunToken) {
+          return;
+        }
+
         set({ error: ipc.toIpcError(error) });
       }
     },
@@ -432,6 +480,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         return;
       }
 
+      const run = nextIndexRun();
+
       set({
         indexProgress: {
           status: "indexing",
@@ -444,6 +494,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       try {
         const result = await ipc.indexMedia(media.id, force);
 
+        if (run !== indexRunToken) {
+          return;
+        }
+
         set({
           project: result.project,
           frameIndex: result.index,
@@ -455,6 +509,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           },
         });
       } catch (error) {
+        if (run !== indexRunToken) {
+          return;
+        }
+
         const ipcError = ipc.toIpcError(error);
         const project = get().project;
         let failedProject = project;
@@ -493,6 +551,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     setSelection: (selection) => {
+      const current = get().selection;
+
+      if (
+        selection &&
+        current &&
+        current.start === selection.start &&
+        current.end === selection.end
+      ) {
+        return;
+      }
+
       set({
         selection,
         selectedAnnotationId: null,
@@ -542,39 +611,68 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
       set({ busy: true, error: null });
 
+      const screenshotFrameIndex = draft.captureScreenshot
+        ? draft.screenshotFrameIndex ?? draft.startFrameIndex
+        : null;
+      const base = {
+        id: draft.id,
+        kind: draft.kind,
+        startFrameIndex: draft.startFrameIndex,
+        endFrameIndex: draft.endFrameIndex,
+        categoryId: draft.categoryId,
+        comment: draft.comment,
+        status: draft.status,
+        priority: null,
+      };
+      let result: Awaited<ReturnType<typeof ipc.saveAnnotation>>;
+
       try {
-        let screenshotPath = draft.screenshotPath;
-        let screenshotFrameIndex = draft.screenshotFrameIndex;
+        result = await ipc.saveAnnotation({
+          ...base,
+          screenshotPath: draft.captureScreenshot ? null : draft.screenshotPath,
+          screenshotFrameIndex: draft.captureScreenshot ? null : screenshotFrameIndex,
+        });
+      } catch (error) {
+        set({ error: ipc.toIpcError(error), busy: false });
+        return;
+      }
 
-        if (draft.captureScreenshot) {
-          screenshotFrameIndex = draft.screenshotFrameIndex ?? draft.startFrameIndex;
-          screenshotPath = await ipc.captureFrame(screenshotFrameIndex);
-        }
+      set({
+        project: result.project,
+        selection: selectionOf(result.annotation),
+        selectedAnnotationId: result.annotation.id,
+        editingAnnotationId: null,
+        saveState: "saved",
+        savedAt: result.project.updatedAt,
+        busy: false,
+      });
 
-        const result = await ipc.saveAnnotation({
-          id: draft.id,
-          kind: draft.kind,
-          startFrameIndex: draft.startFrameIndex,
-          endFrameIndex: draft.endFrameIndex,
-          categoryId: draft.categoryId,
-          comment: draft.comment,
-          status: draft.status,
-          priority: null,
+      if (!draft.captureScreenshot) {
+        return;
+      }
+
+      try {
+        const screenshotPath = await ipc.captureFrame(screenshotFrameIndex!);
+        const enriched = await ipc.saveAnnotation({
+          ...base,
+          id: result.annotation.id,
           screenshotPath,
           screenshotFrameIndex,
         });
 
-        set({
-          project: result.project,
-          selection: selectionOf(result.annotation),
-          selectedAnnotationId: result.annotation.id,
-          editingAnnotationId: null,
+        set((state) => ({
+          project: enriched.project,
           saveState: "saved",
-          savedAt: result.project.updatedAt,
-          busy: false,
-        });
+          savedAt: enriched.project.updatedAt,
+          selection:
+            state.selection &&
+            state.selection.start === selectionOf(enriched.annotation).start &&
+            state.selection.end === selectionOf(enriched.annotation).end
+              ? selectionOf(enriched.annotation)
+              : state.selection,
+        }));
       } catch (error) {
-        set({ error: ipc.toIpcError(error), busy: false });
+        set({ error: ipc.toIpcError(error) });
       }
     },
 
@@ -603,6 +701,88 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     setCategoryDialogOpen: (open) => set({ categoryDialogOpen: open }),
 
     setSettingsDialogOpen: (open) => set({ settingsDialogOpen: open }),
+
+    setPreviewQuality: async (quality) => {
+      const previous = get().previewQuality;
+
+      if (previous === quality) {
+        return;
+      }
+
+      const run = nextIndexRun();
+
+      set({ previewQuality: quality, frameIndex: null, indexProgress: null });
+
+      const write = qualityWriteChain.then(() =>
+        ipc.setPreviewQuality(quality),
+      );
+
+      qualityWriteChain = write.then(
+        () => undefined,
+        () => undefined,
+      );
+
+      try {
+        const settings = await write;
+
+        if (run !== indexRunToken) {
+          return;
+        }
+
+        set({ previewQualities: settings.previewQualities });
+
+        if (get().project?.media) {
+          void get().refreshFrameIndex();
+        }
+      } catch (error) {
+        if (run === indexRunToken) {
+          set({ previewQuality: previous, error: ipc.toIpcError(error) });
+        }
+      }
+    },
+
+    setPdfPreferences: async (quality, imageFormat) => {
+      const previous = {
+        quality: get().pdfQuality,
+        imageFormat: get().pdfImageFormat,
+      };
+
+      if (
+        previous.quality === quality &&
+        previous.imageFormat === imageFormat
+      ) {
+        return;
+      }
+
+      set({ pdfQuality: quality, pdfImageFormat: imageFormat });
+
+      try {
+        await ipc.setPdfPreferences(quality, imageFormat);
+      } catch (error) {
+        set({
+          pdfQuality: previous.quality,
+          pdfImageFormat: previous.imageFormat,
+          error: ipc.toIpcError(error),
+        });
+      }
+    },
+
+    purgeCache: async () => {
+      try {
+        await ipc.purgeCache();
+        nextIndexRun();
+        set({ frameIndex: null, indexProgress: null });
+
+        if (get().project?.media) {
+          void get().refreshFrameIndex();
+        }
+
+        return true;
+      } catch (error) {
+        set({ error: ipc.toIpcError(error) });
+        return false;
+      }
+    },
 
     saveCategory: async (input) => {
       set({ busy: true, error: null });

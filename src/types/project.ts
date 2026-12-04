@@ -144,9 +144,15 @@ export interface IndexMediaResult {
 
 export type ExportFormat = "json" | "csv" | "pdf";
 
+export type PdfQuality = "high" | "medium" | "low" | "ultra_low";
+
+export type PdfImageFormat = "png" | "jpeg";
+
 export interface ExportOptions {
   includeResolved: boolean;
   includeScreenshots: boolean;
+  pdfQuality: PdfQuality;
+  pdfImageFormat: PdfImageFormat;
 }
 
 export interface ExportResult {
@@ -164,6 +170,13 @@ export interface AppInfo {
   appDataDir: string;
 }
 
+export type PreviewQuality = "full" | "half" | "third" | "quarter";
+
+export interface PreviewQualityInfo {
+  quality: PreviewQuality;
+  height: number;
+}
+
 export interface AppSettings {
   cacheDir: string;
   defaultCacheDir: string;
@@ -171,4 +184,8 @@ export interface AppSettings {
   defaultProjectDir: string;
   cacheDirAvailable: boolean;
   projectDirAvailable: boolean;
+  previewQuality: PreviewQuality;
+  previewQualities: PreviewQualityInfo[];
+  pdfQuality: PdfQuality;
+  pdfImageFormat: PdfImageFormat;
 }

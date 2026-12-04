@@ -62,6 +62,14 @@ pub fn open_project(
     let store = ProjectStore::new(&app)?;
     let resolved = PathBuf::from(&path);
     let project = store.load(&resolved)?;
+
+    if let Some(directory) = resolved.parent() {
+        let _ = crate::annotation::prune_orphaned_screenshots(
+            &directory.join("screenshots"),
+            &project.annotations,
+        );
+    }
+
     let summary = store.remember(&project, &resolved)?;
 
     events::emit_project_opened(

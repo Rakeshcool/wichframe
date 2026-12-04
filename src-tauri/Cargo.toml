@@ -1,6 +1,6 @@
 [package]
 name = "wichframe"
-version = "0.1.0"
+version = "0.2.0"
 description = "Frame-accurate video review for desktop"
 authors = ["rakes"]
 license = "Apache-2.0"
@@ -24,6 +24,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 png = "0.18.1"
+jpeg-encoder = "0.7.1"
 flate2 = "1.1.11"
 ttf-parser = "0.25.1"
 subsetter = "0.2.2"

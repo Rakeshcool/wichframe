@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/Button";
 import { formatDuration } from "@/lib/format";
@@ -86,6 +86,12 @@ function AnnotationEditor({
       commentRef.current?.select();
     }
   }, [commentFocusToken]);
+
+  useEffect(() => {
+    if (shotFrame < start || shotFrame > last) {
+      setShotFrame(start);
+    }
+  }, [shotFrame, start, last]);
 
   const target =
     kind === "range"
@@ -303,8 +309,9 @@ export function FeedbackPanel() {
   const annotations = project?.annotations ?? [];
   const categories = project?.categories ?? [];
   const seconds = frameIndex?.seconds ?? null;
-  const categoryById = new Map(
-    categories.map((category) => [category.id, category]),
+  const categoryById = useMemo(
+    () => new Map(categories.map((category) => [category.id, category])),
+    [categories],
   );
 
   const annotation =
@@ -319,13 +326,16 @@ export function FeedbackPanel() {
       }
     : selection;
 
-  const filtered = (
-    filter === "all"
-      ? annotations
-      : annotations.filter((entry) => entry.status === filter)
-  )
-    .slice()
-    .sort((left, right) => left.startFrameIndex - right.startFrameIndex);
+  const filtered = useMemo(
+    () =>
+      (filter === "all"
+        ? annotations
+        : annotations.filter((entry) => entry.status === filter)
+      )
+        .slice()
+        .sort((left, right) => left.startFrameIndex - right.startFrameIndex),
+    [annotations, filter],
+  );
 
   const rangeText = (entry: Annotation) => {
     const last =
@@ -468,10 +478,7 @@ export function FeedbackPanel() {
       <div className="shrink-0 border-t border-edge px-3 py-3">
         {editorSelection ? (
           <AnnotationEditor
-            key={
-              annotation?.id ??
-              `selection-${editorSelection.start}-${editorSelection.end}`
-            }
+            key={annotation?.id ?? "draft"}
             annotation={annotation}
             selection={editorSelection}
             categories={categories}

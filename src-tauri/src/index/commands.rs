@@ -13,6 +13,7 @@ use crate::events::{self, IndexingProgressEvent};
 use crate::project::model::{now_rfc3339, IndexingStatus, MediaAsset, Project};
 use crate::project::session;
 use crate::project::store::ProjectStore;
+use crate::settings;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,7 +114,8 @@ fn decode_index(
         None,
     );
 
-    let dirs = cache_dirs(app, &open.media)?;
+    let quality = settings::preview_quality(app)?;
+    let dirs = cache_dirs(app, &open.media, quality)?;
 
     clear_cached_index(app, &open.media.id);
     reset_thumbnails(&dirs.thumbnails)?;
@@ -124,6 +126,7 @@ fn decode_index(
     let decoded = match decode::decode_frames(
         Path::new(&open.media.source_path),
         &dirs.thumbnails,
+        quality.thumbnail_height(),
         |done| {
             events::emit_indexing_progress(
                 &progress_app,
@@ -158,7 +161,7 @@ fn decode_index(
     }
 
     let partial = !decoded.succeeded || decoded.holes || missing_thumbnails;
-    let index = write_index(app, &open.media, frames, partial)?;
+    let index = write_index(app, &open.media, frames, partial, quality)?;
 
     Ok((index, partial))
 }

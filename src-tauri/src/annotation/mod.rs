@@ -1,5 +1,9 @@
 pub mod commands;
 
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -31,6 +35,40 @@ pub struct CategoryInput {
     pub id: Option<String>,
     pub name: String,
     pub color: String,
+}
+
+pub fn prune_orphaned_screenshots(
+    directory: &Path,
+    annotations: &[Annotation],
+) -> Result<usize, AppError> {
+    if !directory.is_dir() {
+        return Ok(0);
+    }
+
+    let referenced: HashSet<String> = annotations
+        .iter()
+        .filter_map(|annotation| annotation.screenshot_path.as_deref())
+        .filter_map(|path| Path::new(path).file_name())
+        .map(|name| name.to_string_lossy().to_string())
+        .collect();
+    let mut removed = 0;
+
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+
+        if !path.is_file() || !name.to_ascii_lowercase().ends_with(".png") || referenced.contains(&name)
+        {
+            continue;
+        }
+
+        if fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+
+    Ok(removed)
 }
 
 pub fn build_category(input: &CategoryInput, project: &Project) -> Result<Category, AppError> {
@@ -253,7 +291,7 @@ mod tests {
     use crate::project::model::{default_categories, Category, Rational};
 
     fn sample_index() -> FrameIndex {
-        use crate::index::FrameRecord;
+        use crate::index::{FrameRecord, THUMBNAIL_HEIGHT};
 
         FrameIndex::new(
             "media".to_string(),
@@ -274,6 +312,7 @@ mod tests {
                 },
             ],
             false,
+            THUMBNAIL_HEIGHT,
         )
     }
 
@@ -594,6 +633,47 @@ mod tests {
 
         assert_eq!(updated.id, existing.id);
         assert_eq!(updated.color, "#00ff00");
+    }
+
+    #[test]
+    fn pruning_keeps_referenced_screenshots_and_removes_orphans() {
+        let root = std::env::temp_dir().join(format!("wichframe-prune-{}", Uuid::new_v4()));
+        let screenshots = root.join("screenshots");
+        fs::create_dir_all(&screenshots).unwrap();
+        let kept = screenshots.join("media-000001.png");
+        let orphan = screenshots.join("media-000002.png");
+        let notes = screenshots.join("notes.txt");
+        fs::write(&kept, b"png").unwrap();
+        fs::write(&orphan, b"png").unwrap();
+        fs::write(&notes, b"text").unwrap();
+
+        let mut with_screenshot = input(AnnotationKind::Point, 1, 1);
+        with_screenshot.screenshot_path = Some(kept.to_string_lossy().to_string());
+        with_screenshot.screenshot_frame_index = Some(1);
+        let annotation = build_annotation(
+            &with_screenshot,
+            &project_with_categories(),
+            &media(),
+            &sample_index(),
+            None,
+        )
+        .expect("annotation should build");
+
+        let removed = prune_orphaned_screenshots(&screenshots, &[annotation]).unwrap();
+
+        assert_eq!(removed, 1);
+        assert!(kept.exists());
+        assert!(!orphan.exists());
+        assert!(notes.exists());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pruning_a_missing_folder_does_nothing() {
+        let missing = std::env::temp_dir().join(format!("wichframe-prune-{}", Uuid::new_v4()));
+
+        assert_eq!(prune_orphaned_screenshots(&missing, &[]).unwrap(), 0);
     }
 
     #[test]

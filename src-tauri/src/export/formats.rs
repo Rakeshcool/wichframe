@@ -467,6 +467,7 @@ mod tests {
             &ExportOptions {
                 include_resolved: false,
                 include_screenshots: true,
+                ..ExportOptions::default()
             },
         );
 

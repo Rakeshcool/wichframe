@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
@@ -10,7 +11,7 @@ use crate::project::model::{Annotation, AnnotationStatus, Project};
 
 use super::fontset::{hex_string, EmbedFont, FontSet};
 use super::formats::{kind_label, seconds_of, timecode};
-use super::ExportOptions;
+use super::{ExportOptions, PdfImageFormat, PdfQuality};
 
 const PAGE_WIDTH: f64 = 595.0;
 const PAGE_HEIGHT: f64 = 842.0;
@@ -31,6 +32,8 @@ struct Pdf {
     y: f64,
     objects: Vec<Vec<u8>>,
     fonts: Option<FontSet>,
+    quality: PdfQuality,
+    image_format: PdfImageFormat,
 }
 
 pub fn render_pdf(
@@ -38,7 +41,7 @@ pub fn render_pdf(
     options: &ExportOptions,
     annotations: &[&Annotation],
 ) -> Result<Vec<u8>, AppError> {
-    let mut pdf = Pdf::new();
+    let mut pdf = Pdf::new(options);
 
     pdf.cover(project, annotations, options);
     pdf.summary(project, annotations);
@@ -56,7 +59,7 @@ pub fn render_pdf(
 }
 
 impl Pdf {
-    fn new() -> Self {
+    fn new(options: &ExportOptions) -> Self {
         let objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             Vec::new(),
@@ -73,6 +76,8 @@ impl Pdf {
             y: PAGE_HEIGHT - MARGIN,
             objects,
             fonts: FontSet::load(),
+            quality: options.pdf_quality,
+            image_format: options.pdf_image_format,
         }
     }
 
@@ -264,7 +269,27 @@ impl Pdf {
             .and_then(|entry| parse_color(&entry.color))
             .unwrap_or((0.61, 0.64, 0.69));
 
-        self.ensure(70.0);
+        let comment_lines = self
+            .wrap(&annotation.comment, BODY_SIZE, CONTENT_WIDTH - 13.0, false)
+            .len();
+        let shot_path = annotation
+            .screenshot_path
+            .as_deref()
+            .filter(|_| options.include_screenshots);
+        let shot = shot_path.and_then(|path| load_screenshot(Path::new(path), self.quality.min_side()));
+        let draw = shot.as_ref().map(|shot| shot_size(shot.width, shot.height));
+        let screenshot_height = draw.map(|(_, height)| height);
+        let needed = 14.0
+            + 16.0
+            + comment_lines as f64 * 12.0
+            + screenshot_height.map(|height| height + 8.0).unwrap_or(0.0)
+            + 26.0;
+
+        if needed <= PAGE_HEIGHT - MARGIN * 2.0 {
+            self.ensure(needed);
+        } else {
+            self.ensure(70.0);
+        }
 
         let top = self.y;
 
@@ -306,53 +331,72 @@ impl Pdf {
             (0.12, 0.15, 0.21),
         );
 
-        if options.include_screenshots {
-            if let Some(path) = annotation.screenshot_path.as_ref() {
-                let frame = annotation
-                    .screenshot_frame_index
-                    .map(|value| format!("frame {value}"))
-                    .unwrap_or_else(|| "captured frame".to_string());
-                let label = format!("Screenshot ({frame})");
+        if shot_path.is_some() {
+            let frame = annotation
+                .screenshot_frame_index
+                .map(|value| format!("frame {value}"))
+                .unwrap_or_else(|| "captured frame".to_string());
+            let label = format!("Screenshot ({frame})");
 
-                if let Some((pixels, width, height)) = load_png_rgb(Path::new(path)) {
-                    let draw_width = 84.0;
-                    let draw_height = draw_width * height as f64 / width as f64;
-                    self.ensure(draw_height + 22.0);
-                    let index = self.embed_image(pixels, width, height);
-                    self.y -= 6.0;
-                    self.content.push_str(&format!(
-                        "q {:.2} 0 0 {:.2} {:.2} {:.2} cm /Im{} Do Q\n",
-                        draw_width,
-                        draw_height,
-                        MARGIN + 13.0,
-                        self.y - draw_height,
-                        index
-                    ));
-                    self.text(
-                        MARGIN + 13.0 + draw_width + 10.0,
-                        self.y - 10.0,
-                        SMALL_SIZE,
-                        false,
-                        &label,
-                        (0.42, 0.45, 0.5),
-                    );
-                } else {
-                    self.text(
-                        MARGIN + 13.0,
-                        self.y,
-                        SMALL_SIZE,
-                        false,
-                        &format!("{label} unavailable"),
-                        (0.42, 0.45, 0.5),
-                    );
-                    self.y -= 12.0;
+            match (shot, draw) {
+                (Some(shot), Some((draw_width, draw_height))) => {
+                    self.screenshot(&shot, draw_width, draw_height, &label)
                 }
+                _ => self.missing_screenshot(&label),
             }
         }
 
         self.y -= 10.0;
         self.rule();
         self.y -= 16.0;
+    }
+
+    fn missing_screenshot(&mut self, label: &str) {
+        self.ensure(16.0);
+        self.text(
+            MARGIN + 13.0,
+            self.y,
+            SMALL_SIZE,
+            false,
+            &format!("{label} unavailable"),
+            (0.42, 0.45, 0.5),
+        );
+        self.y -= 12.0;
+    }
+
+    fn screenshot(&mut self, shot: &Shot, draw_width: f64, draw_height: f64, label: &str) {
+        let left = MARGIN + 13.0;
+
+        if draw_width <= 0.0 || draw_height <= 0.0 {
+            return;
+        }
+
+        let gap = 8.0;
+
+        self.ensure(draw_height + gap + 10.0);
+
+        let index = self.embed_image(shot);
+        self.y -= gap;
+
+        let top = self.y;
+
+        self.content.push_str(&format!(
+            "q {:.2} 0 0 {:.2} {:.2} {:.2} cm /Im{} Do Q\n",
+            draw_width,
+            draw_height,
+            left,
+            top - draw_height,
+            index
+        ));
+        self.text(
+            left + draw_width + 10.0,
+            top - 10.0,
+            SMALL_SIZE,
+            false,
+            label,
+            (0.42, 0.45, 0.5),
+        );
+        self.y = top - draw_height;
     }
 
     fn section_title(&mut self, title: &str) {
@@ -500,11 +544,7 @@ impl Pdf {
             .into_bytes(),
         );
 
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        let compressed = encoder
-            .write_all(&font_data)
-            .and_then(|_| encoder.finish())
-            .unwrap_or_default();
+        let compressed = deflate(&font_data);
         let mut file_body = format!(
             "<< /Length {} /Length1 {} /Filter /FlateDecode >>\nstream\n",
             compressed.len(),
@@ -522,11 +562,7 @@ impl Pdf {
         self.objects.push(cmap_body);
 
         if let Some(mapping) = cid_map {
-            let mut map_encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-            let packed = map_encoder
-                .write_all(&mapping)
-                .and_then(|_| map_encoder.finish())
-                .unwrap_or_default();
+            let packed = deflate(&mapping);
             let mut body = format!(
                 "<< /Length {} /Filter /FlateDecode >>\nstream\n",
                 packed.len()
@@ -538,19 +574,24 @@ impl Pdf {
         }
     }
 
-    fn embed_image(&mut self, pixels: Vec<u8>, width: u32, height: u32) -> usize {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        let compressed = encoder
-            .write_all(&pixels)
-            .and_then(|_| encoder.finish())
-            .unwrap_or_default();
+    fn embed_image(&mut self, shot: &Shot) -> usize {
+        let jpeg = match self.image_format {
+            PdfImageFormat::Jpeg => encode_jpeg(shot, self.quality.jpeg_quality()),
+            PdfImageFormat::Png => None,
+        };
+        let (filter, payload) = match jpeg {
+            Some(data) => ("DCTDecode", data),
+            None => ("FlateDecode", deflate(&shot.pixels)),
+        };
         let id = self.objects.len() + 1;
         let mut body = format!(
-            "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
-            compressed.len()
+            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /{filter} /Length {} >>\nstream\n",
+            shot.width,
+            shot.height,
+            payload.len()
         )
         .into_bytes();
-        body.extend_from_slice(&compressed);
+        body.extend_from_slice(&payload);
         body.extend_from_slice(b"\nendstream");
 
         self.objects.push(body);
@@ -666,7 +707,55 @@ fn assemble(objects: Vec<Vec<u8>>) -> Vec<u8> {
     output
 }
 
-fn load_png_rgb(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+fn shot_size(width: usize, height: usize) -> (f64, f64) {
+    if width == 0 || height == 0 {
+        return (0.0, 0.0);
+    }
+
+    let max_width = 180.0;
+    let max_height = (PAGE_HEIGHT - MARGIN * 2.0 - 40.0).min(240.0);
+    let mut draw_width = max_width;
+    let mut draw_height = draw_width * height as f64 / width as f64;
+
+    if draw_height > max_height {
+        draw_height = max_height;
+        draw_width = draw_height * width as f64 / height as f64;
+    }
+
+    (draw_width, draw_height)
+}
+
+struct Shot {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+
+struct Decoded {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+    stride: usize,
+    channels: usize,
+}
+
+fn load_screenshot(path: &Path, min_side: u32) -> Option<Shot> {
+    let decoded = decode_image(path)?;
+    let (target_width, target_height) = scaled_size(decoded.width, decoded.height, min_side);
+    let pixels = resample(&decoded, target_width, target_height);
+
+    Some(Shot {
+        pixels,
+        width: target_width,
+        height: target_height,
+    })
+}
+
+fn decode_image(path: &Path) -> Option<Decoded> {
+    decode_png(path).or_else(|| decode_with_ffmpeg(path))
+}
+
+fn decode_png(path: &Path) -> Option<Decoded> {
     let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
     let decoder = png::Decoder::new(file);
     let mut reader = decoder.read_info().ok()?;
@@ -688,32 +777,184 @@ fn load_png_rgb(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     let height = info.height as usize;
     let stride = info.line_size;
 
-    if stride < width * channels {
+    if stride < width * channels || width == 0 || height == 0 {
         return None;
     }
 
-    let step = ((height + 260) / 260).max(1);
-    let target_height = height.div_ceil(step);
-    let target_width = width.div_ceil(step);
+    Some(Decoded {
+        pixels: buffer,
+        width,
+        height,
+        stride,
+        channels,
+    })
+}
+
+fn decode_with_ffmpeg(path: &Path) -> Option<Decoded> {
+    let output = Command::new(crate::tools::ffmpeg())
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "ppm", "-"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let (width, height, pixels) = parse_ppm(&output.stdout)?;
+
+    Some(Decoded {
+        pixels,
+        width,
+        height,
+        stride: width * 3,
+        channels: 3,
+    })
+}
+
+fn parse_ppm(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    let mut position = 0;
+    let mut tokens: Vec<&str> = Vec::new();
+
+    while tokens.len() < 4 {
+        while position < bytes.len() && bytes[position].is_ascii_whitespace() {
+            position += 1;
+        }
+
+        if bytes.get(position) == Some(&b'#') {
+            while position < bytes.len() && bytes[position] != b'\n' {
+                position += 1;
+            }
+
+            continue;
+        }
+
+        let start = position;
+
+        while position < bytes.len() && !bytes[position].is_ascii_whitespace() {
+            position += 1;
+        }
+
+        if start == position {
+            return None;
+        }
+
+        tokens.push(std::str::from_utf8(&bytes[start..position]).ok()?);
+    }
+
+    if tokens[0] != "P6" {
+        return None;
+    }
+
+    let width: usize = tokens[1].parse().ok()?;
+    let height: usize = tokens[2].parse().ok()?;
+    let maximum: usize = tokens[3].parse().ok()?;
+
+    if width == 0 || height == 0 || maximum == 0 || maximum > 255 {
+        return None;
+    }
+
+    position += 1;
+
+    Some((
+        width,
+        height,
+        bytes.get(position..position + width * height * 3)?.to_vec(),
+    ))
+}
+
+fn resample(decoded: &Decoded, target_width: usize, target_height: usize) -> Vec<u8> {
+    let buffer = &decoded.pixels;
+    let width = decoded.width;
+    let height = decoded.height;
+    let stride = decoded.stride;
+    let channels = decoded.channels;
     let mut pixels = Vec::with_capacity(target_width * target_height * 3);
 
-    for row in (0..height).step_by(step) {
-        let line = &buffer[row * stride..row * stride + width * channels];
+    for row in 0..target_height {
+        let top = row * height / target_height;
+        let bottom = ((row + 1) * height)
+            .div_ceil(target_height)
+            .min(height)
+            .max(top + 1);
+        let lines = &buffer[top * stride..bottom * stride];
 
-        for column in (0..width).step_by(step) {
-            let pixel = &line[column * channels..column * channels + channels];
-            let (red, green, blue) = match channels {
-                1 => (pixel[0], pixel[0], pixel[0]),
-                2 => (pixel[0], pixel[0], pixel[0]),
-                3 => (pixel[0], pixel[1], pixel[2]),
-                _ => (pixel[0], pixel[1], pixel[2]),
-            };
+        for column in 0..target_width {
+            let left = column * width / target_width;
+            let right = ((column + 1) * width)
+                .div_ceil(target_width)
+                .min(width)
+                .max(left + 1);
+            let mut sums = [0u32; 3];
+            let mut count = 0u32;
 
-            pixels.extend_from_slice(&[red, green, blue]);
+            for line in lines.chunks_exact(stride) {
+                for pixel in line[left * channels..right * channels].chunks_exact(channels) {
+                    let (red, green, blue) = if channels <= 2 {
+                        (pixel[0], pixel[0], pixel[0])
+                    } else {
+                        (pixel[0], pixel[1], pixel[2])
+                    };
+
+                    sums[0] += u32::from(red);
+                    sums[1] += u32::from(green);
+                    sums[2] += u32::from(blue);
+                    count += 1;
+                }
+            }
+
+            let count = count.max(1);
+            pixels.extend_from_slice(&[
+                (sums[0] / count) as u8,
+                (sums[1] / count) as u8,
+                (sums[2] / count) as u8,
+            ]);
         }
     }
 
-    Some((pixels, target_width as u32, target_height as u32))
+    pixels
+}
+
+fn encode_jpeg(shot: &Shot, quality: u8) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    let encoder = jpeg_encoder::Encoder::new(&mut data, quality);
+
+    encoder
+        .encode(
+            &shot.pixels,
+            u16::try_from(shot.width).ok()?,
+            u16::try_from(shot.height).ok()?,
+            jpeg_encoder::ColorType::Rgb,
+        )
+        .ok()?;
+
+    Some(data)
+}
+
+fn deflate(pixels: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+
+    encoder
+        .write_all(pixels)
+        .and_then(|_| encoder.finish())
+        .unwrap_or_default()
+}
+
+fn scaled_size(width: usize, height: usize, min_side: u32) -> (usize, usize) {
+    let shortest = width.min(height);
+
+    if shortest <= min_side as usize {
+        return (width, height);
+    }
+
+    let scale = min_side as f64 / shortest as f64;
+
+    (
+        ((width as f64 * scale).round() as usize).max(1),
+        ((height as f64 * scale).round() as usize).max(1),
+    )
 }
 
 fn estimate_width(value: &str, size: f64, bold: bool) -> f64 {
@@ -899,6 +1140,215 @@ mod tests {
         assert!(decoded.contains("日本語"));
         assert!(decoded.contains("Pause à la fin"));
         assert!(!decoded.contains("?????"));
+    }
+
+    fn write_png(path: &Path, width: u32, height: u32) {
+        let file = std::fs::File::create(path).expect("png should be created");
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("png header should write");
+        let data = vec![180u8; (width * height * 3) as usize];
+        writer.write_image_data(&data).expect("png data should write");
+    }
+
+    #[test]
+    fn text_never_covers_the_screenshot() {
+        let dir = std::env::temp_dir().join(format!("wichframe-pdf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir should exist");
+        let shot = dir.join("frame.png");
+        write_png(&shot, 108, 192);
+
+        let mut project = sample_project();
+        let options = ExportOptions::default();
+        project.annotations[0].screenshot_path = Some(shot.to_string_lossy().to_string());
+        project.annotations[0].screenshot_frame_index = Some(41);
+
+        let mut second = project.annotations[0].clone();
+        second.id = "a2".to_string();
+        second.kind = AnnotationKind::Point;
+        second.start_frame_index = 90;
+        second.end_frame_index = 90;
+        second.comment = "Second note".to_string();
+        second.screenshot_path = None;
+        second.screenshot_frame_index = None;
+        project.annotations.push(second);
+
+        let mut pdf = Pdf::new(&ExportOptions::default());
+        pdf.entry(&project, &project.annotations[0], 1, &options);
+        pdf.entry(&project, &project.annotations[1], 2, &options);
+
+        let content = pdf.content.clone();
+        let mut image = None;
+
+        for line in content.lines() {
+            if line.contains("/Im0 Do Q") {
+                let tokens = line.split_whitespace().collect::<Vec<_>>();
+                image = Some((
+                    tokens[5].parse::<f64>().expect("image x"),
+                    tokens[6].parse::<f64>().expect("image y"),
+                    tokens[1].parse::<f64>().expect("image width"),
+                    tokens[4].parse::<f64>().expect("image height"),
+                ));
+            }
+        }
+
+        let (image_x, image_y, image_width, image_height) =
+            image.expect("screenshot should be drawn");
+
+        assert!(image_height > 100.0);
+
+        let mut overlapped = Vec::new();
+
+        for line in content.lines() {
+            if !line.contains(" Td ") {
+                continue;
+            }
+
+            let tokens = line.split_whitespace().collect::<Vec<_>>();
+            let Some(td) = tokens.iter().position(|token| *token == "Td") else {
+                continue;
+            };
+
+            if td < 2 {
+                continue;
+            }
+
+            let x = tokens[td - 2].parse::<f64>().expect("text x");
+            let y = tokens[td - 1].parse::<f64>().expect("text y");
+
+            if y > image_y + 1.0 && y < image_y + image_height - 1.0 && x < image_x + image_width {
+                overlapped.push((x, y));
+            }
+        }
+
+        assert!(
+            overlapped.is_empty(),
+            "text drawn over the screenshot: {overlapped:?}"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pdf_quality_caps_the_stored_pixels_to_the_short_side() {
+        let dir = std::env::temp_dir().join(format!("wichframe-pdf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir should exist");
+        let landscape = dir.join("wide.png");
+        write_png(&landscape, 480, 320);
+        let portrait = dir.join("tall.png");
+        write_png(&portrait, 1080, 1920);
+
+        for (path, quality, expected) in [
+            (&landscape, PdfQuality::High, (480, 320)),
+            (&landscape, PdfQuality::Medium, (480, 320)),
+            (&landscape, PdfQuality::Low, (480, 320)),
+            (&landscape, PdfQuality::UltraLow, (360, 240)),
+            (&portrait, PdfQuality::High, (1080, 1920)),
+            (&portrait, PdfQuality::Medium, (720, 1280)),
+            (&portrait, PdfQuality::Low, (480, 853)),
+            (&portrait, PdfQuality::UltraLow, (240, 427)),
+        ] {
+            let shot = load_screenshot(path, quality.min_side()).expect("png should decode");
+
+            assert_eq!((shot.width, shot.height), expected, "{quality:?}");
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ppm_headers_are_parsed_with_comments() {
+        let mut data = b"P6\n# generated by ffmpeg\n2 1\n255\n".to_vec();
+        data.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
+
+        assert_eq!(parse_ppm(&data), Some((2, 1, vec![1, 2, 3, 4, 5, 6])));
+        assert_eq!(parse_ppm(b"P5\n1 1\n255\n\0"), None);
+        assert_eq!(parse_ppm(b"P6\n2 1\n255\n\x01"), None);
+    }
+
+    #[test]
+    fn jpeg_and_webp_screenshot_files_are_decoded() {
+        if Command::new(crate::tools::ffmpeg())
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!("wichframe-pdf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir should exist");
+        let source = dir.join("frame.png");
+        write_png(&source, 96, 64);
+
+        for extension in ["jpg", "webp"] {
+            let target = dir.join(format!("frame.{extension}"));
+            let status = Command::new(crate::tools::ffmpeg())
+                .args(["-v", "error", "-y", "-i"])
+                .arg(&source)
+                .arg(&target)
+                .status()
+                .expect("ffmpeg should run");
+
+            if !status.success() {
+                continue;
+            }
+
+            let shot = load_screenshot(&target, 240).expect("screenshot should decode");
+
+            assert_eq!((shot.width, shot.height), (96, 64), "{extension}");
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn jpeg_image_format_embeds_dct_streams() {
+        let dir = std::env::temp_dir().join(format!("wichframe-pdf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir should exist");
+        let shot = dir.join("frame.png");
+        write_png(&shot, 108, 192);
+
+        let mut project = sample_project();
+        project.annotations[0].screenshot_path = Some(shot.to_string_lossy().to_string());
+        project.annotations[0].screenshot_frame_index = Some(41);
+
+        let options = ExportOptions {
+            pdf_image_format: PdfImageFormat::Jpeg,
+            ..ExportOptions::default()
+        };
+        let annotations = crate::export::selected_annotations(&project, &options);
+        let bytes = render_pdf(&project, &options, &annotations).expect("pdf should render");
+        let text = String::from_utf8_lossy(&bytes);
+
+        assert!(text.contains("/Filter /DCTDecode"));
+        assert!(bytes.windows(2).any(|window| window == [0xFF, 0xD8]));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_entry_with_a_screenshot_moves_to_a_new_page_instead_of_splitting() {
+        let dir = std::env::temp_dir().join(format!("wichframe-pdf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir should exist");
+        let shot = dir.join("frame.png");
+        write_png(&shot, 108, 192);
+
+        let mut project = sample_project();
+        project.annotations[0].screenshot_path = Some(shot.to_string_lossy().to_string());
+        project.annotations[0].screenshot_frame_index = Some(41);
+
+        let mut pdf = Pdf::new(&ExportOptions::default());
+        pdf.y = MARGIN + 60.0;
+        pdf.entry(&project, &project.annotations[0], 1, &ExportOptions::default());
+
+        assert_eq!(pdf.pages.len(), 1);
+        assert!(!pdf.pages[0].content.contains("Do Q"));
+        assert!(pdf.content.contains("Do Q"));
+        assert!(pdf.content.contains("Td"));
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn extracted_text(bytes: &[u8]) -> String {
