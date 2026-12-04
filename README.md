@@ -6,6 +6,8 @@ Built with Tauri 2, Rust, React, TypeScript, and SQLite.
 
 ## Quick start
 
+![Wichframe review workspace showing a video preview, indexed filmstrip, and feedback form](docs/wichframe.png)
+
 Download the prebuilt Windows binary from the [latest GitHub release](https://github.com/Rakeshcool/wichframe/releases/latest). No Node.js or Rust installation is required.
 
 - **Installer:** run `Wichframe_0.1.0_x64_en-US.msi`. This is the simplest option.
