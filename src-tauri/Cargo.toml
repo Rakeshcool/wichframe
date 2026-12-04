@@ -1,6 +1,6 @@
 [package]
 name = "wichframe"
-version = "0.2.0"
+version = "0.2.1"
 description = "Frame-accurate video review for desktop"
 authors = ["rakes"]
 license = "Apache-2.0"
