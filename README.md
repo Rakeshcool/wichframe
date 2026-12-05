@@ -1,6 +1,8 @@
 # Wichframe
 
-![Wichframe logo: a witch flying on a broom above the Wichframe wordmark](docs/wichframe-logo.webp)
+<p align="center">
+  <img src="docs/wichframe-logo.webp" alt="Wichframe logo: a witch flying on a broom above the Wichframe wordmark" width="300">
+</p>
 
 Wichframe is a frame-accurate video review desktop app for Windows. Import a clip, decode every presentation frame, annotate points and ranges against exact timestamps, and export structured feedback without sending media off the machine.
 
