@@ -239,6 +239,12 @@ export function VideoPreview() {
       ? `~frame ${frame}`
       : `frame ${frame}`;
 
+  const durationSeconds = media?.durationSeconds ?? null;
+  const clipProgress =
+    durationSeconds && durationSeconds > 0
+      ? Math.min(1, Math.max(0, currentTime / durationSeconds))
+      : 0;
+
   return (
     <section className="flex min-h-0 flex-1 flex-col bg-canvas">
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-6">
@@ -328,6 +334,34 @@ export function VideoPreview() {
           </div>
         )}
       </div>
+
+      {media ? (
+        <div
+          role="progressbar"
+          aria-label="Clip playhead"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(clipProgress * 100)}
+          aria-valuetext={formatDuration(currentTime)}
+          className="relative h-5 shrink-0"
+        >
+          <div className="absolute inset-x-1.5 top-[3px] h-0.5 bg-[#1f2530]">
+            <div
+              className="h-full bg-[#22c55e]"
+              style={{ width: `${clipProgress * 100}%` }}
+            />
+            <svg
+              viewBox="0 0 12 13"
+              aria-hidden="true"
+              className="absolute top-0 h-[13px] w-3 -translate-x-1/2 text-[#22c55e]"
+              style={{ left: `${clipProgress * 100}%` }}
+            >
+              <path d="M0 0h12L6 6 0 0Z" fill="currentColor" />
+              <rect x="5.4" y="5.4" width="1.2" height="7.6" fill="currentColor" />
+            </svg>
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex h-12 shrink-0 items-center gap-4 border-t border-edge bg-surface px-4">
         <div className="flex items-baseline gap-2 font-mono text-[13px] tabular-nums text-ink">

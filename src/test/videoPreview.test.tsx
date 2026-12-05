@@ -100,4 +100,23 @@ describe("VideoPreview playhead", () => {
 
     expect(video.currentTime).toBe(index.seconds[23] + 0.004);
   });
+
+  it("reports clip progress on the timeline indicator", async () => {
+    const { video, setTime } = mountVideo();
+
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "0",
+    );
+
+    setTime(0.5);
+    fireEvent.timeUpdate(video);
+
+    await waitFor(() => {
+      expect(screen.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "25",
+      );
+    });
+  });
 });
