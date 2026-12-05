@@ -7,10 +7,10 @@ use flate2::write::ZlibEncoder;
 use flate2::Compression;
 
 use crate::error::AppError;
-use crate::project::model::{Annotation, AnnotationStatus, Project};
+use crate::project::model::{Annotation, AnnotationKind, AnnotationStatus, Project};
 
 use super::fontset::{hex_string, EmbedFont, FontSet};
-use super::formats::{kind_label, seconds_of, timecode};
+use super::formats::{seconds_of, timecode};
 use super::{ExportOptions, PdfImageFormat, PdfQuality};
 
 const PAGE_WIDTH: f64 = 595.0;
@@ -19,6 +19,25 @@ const MARGIN: f64 = 48.0;
 const CONTENT_WIDTH: f64 = PAGE_WIDTH - MARGIN * 2.0;
 const BODY_SIZE: f64 = 9.0;
 const SMALL_SIZE: f64 = 8.0;
+const CELL_GUTTER: f64 = 12.0;
+const CELL_WIDTH: f64 = (CONTENT_WIDTH - CELL_GUTTER * 2.0) / 3.0;
+const PANEL_TOP: f64 = 26.0;
+const PANEL_HEIGHT: f64 = 96.0;
+const FEEDBACK_TOP: f64 = PANEL_TOP + PANEL_HEIGHT + 12.0;
+const COMMENT_TOP: f64 = FEEDBACK_TOP + 11.0;
+const FIELD_GAP: f64 = 6.0;
+const FIELD_HEIGHT: f64 = 25.0;
+const LABEL_SIZE: f64 = 6.5;
+const VALUE_SIZE: f64 = 7.5;
+const VALUE_LEADING: f64 = 10.0;
+const INK: (f64, f64, f64) = (0.12, 0.15, 0.21);
+const TITLE_INK: (f64, f64, f64) = (0.06, 0.09, 0.16);
+const HEADING_INK: (f64, f64, f64) = (0.1, 0.13, 0.2);
+const FRAME_INK: (f64, f64, f64) = (0.1, 0.17, 0.27);
+const LABEL_INK: (f64, f64, f64) = (0.23, 0.6, 0.74);
+const FAINT_INK: (f64, f64, f64) = (0.42, 0.45, 0.5);
+const HAIRLINE: (f64, f64, f64) = (0.85, 0.87, 0.91);
+const SHOT_INK: (f64, f64, f64) = (0.75, 0.78, 0.84);
 
 struct Page {
     content: String,
@@ -45,15 +64,16 @@ pub fn render_pdf(
 
     pdf.cover(project, annotations, options);
     pdf.summary(project, annotations);
+    pdf.section_title("Storyboard");
+    pdf.y -= 2.0;
 
     if annotations.is_empty() {
         pdf.ensure(30.0);
-        pdf.paragraph(MARGIN, BODY_SIZE, "No feedback entries match this export.", CONTENT_WIDTH, 12.0, false, (0.42, 0.45, 0.5));
+        pdf.text(MARGIN, pdf.y, BODY_SIZE, false, "No feedback entries match this export.", FAINT_INK);
+        pdf.y -= 12.0;
     }
 
-    for (index, annotation) in annotations.iter().enumerate() {
-        pdf.entry(project, annotation, index + 1, options);
-    }
+    pdf.entries(project, annotations, options);
 
     Ok(pdf.finish())
 }
@@ -119,9 +139,9 @@ impl Pdf {
     }
 
     fn cover(&mut self, project: &Project, annotations: &[&Annotation], options: &ExportOptions) {
-        self.text(MARGIN, self.y, 20.0, true, "Wichframe review report", (0.06, 0.09, 0.16));
+        self.text(MARGIN, self.y, 20.0, true, "Wichframe review report", TITLE_INK);
         self.y -= 26.0;
-        self.text(MARGIN, self.y, 13.0, false, &project.name, (0.1, 0.13, 0.2));
+        self.text(MARGIN, self.y, 13.0, false, &project.name, HEADING_INK);
         self.y -= 16.0;
         self.text(
             MARGIN,
@@ -134,7 +154,7 @@ impl Pdf {
                 annotations.len(),
                 if options.include_resolved { "included" } else { "excluded" }
             ),
-            (0.42, 0.45, 0.5),
+            FAINT_INK,
         );
         self.y -= 22.0;
 
@@ -189,7 +209,7 @@ impl Pdf {
             );
             self.y -= 8.0;
         } else {
-            self.text(MARGIN, self.y, BODY_SIZE, false, "No video imported into this project.", (0.42, 0.45, 0.5));
+            self.text(MARGIN, self.y, BODY_SIZE, false, "No video imported into this project.", FAINT_INK);
             self.y -= 20.0;
         }
     }
@@ -213,7 +233,7 @@ impl Pdf {
                 .filter(|annotation| annotation.status == status)
                 .count();
 
-            self.text(x, self.y, BODY_SIZE, false, &format!("{label}: {count}"), (0.1, 0.13, 0.2));
+            self.text(x, self.y, BODY_SIZE, false, &format!("{label}: {count}"), HEADING_INK);
             x += 120.0;
         }
 
@@ -224,37 +244,75 @@ impl Pdf {
             SMALL_SIZE,
             false,
             &format!("Included in this report: {} of {}", annotations.len(), project.annotations.len()),
-            (0.42, 0.45, 0.5),
+            FAINT_INK,
         );
         self.y -= 20.0;
         self.rule();
         self.y -= 18.0;
     }
 
-    fn entry(
+    fn entries(
+        &mut self,
+        project: &Project,
+        annotations: &[&Annotation],
+        options: &ExportOptions,
+    ) {
+        for row in annotations.chunks(3) {
+            let height = row
+                .iter()
+                .map(|annotation| self.frame_height(&annotation.comment))
+                .fold(0.0, f64::max);
+
+            if self.y - height < MARGIN {
+                self.finish_page();
+            }
+
+            let top = self.y;
+
+            for (column, annotation) in row.iter().enumerate() {
+                let left = MARGIN + column as f64 * (CELL_WIDTH + CELL_GUTTER);
+                let shot = annotation
+                    .screenshot_path
+                    .as_deref()
+                    .filter(|_| options.include_screenshots)
+                    .and_then(|path| load_screenshot(Path::new(path), self.quality.min_side()));
+
+                self.frame(project, annotation, left, top, shot.as_ref());
+            }
+
+            self.y = top - height - CELL_GUTTER;
+        }
+    }
+
+    fn frame_height(&mut self, comment: &str) -> f64 {
+        let lines = self.wrap(comment, VALUE_SIZE, CELL_WIDTH, false).len().max(1);
+
+        COMMENT_TOP + (lines - 1) as f64 * VALUE_LEADING + FIELD_GAP + FIELD_HEIGHT * 2.0
+    }
+
+    fn frame(
         &mut self,
         project: &Project,
         annotation: &Annotation,
-        index: usize,
-        options: &ExportOptions,
+        left: f64,
+        top: f64,
+        shot: Option<&Shot>,
     ) {
+        let range = matches!(annotation.kind, AnnotationKind::Range);
         let time_base = project.media.as_ref().and_then(|media| media.time_base);
         let start_seconds = seconds_of(&annotation.start_pts, time_base);
         let end_seconds = seconds_of(&annotation.end_pts, time_base);
-        let last_frame = if kind_label(annotation) == "range" {
-            annotation.end_frame_index - 1
-        } else {
-            annotation.start_frame_index
-        };
-        let frame_text = if kind_label(annotation) == "range" {
-            format!("Frames {}-{}", annotation.start_frame_index, last_frame)
+        let frame_text = if range {
+            format!(
+                "Frames {}-{}",
+                annotation.start_frame_index,
+                annotation.end_frame_index - 1
+            )
         } else {
             format!("Frame {}", annotation.start_frame_index)
         };
         let time_text = match (start_seconds, end_seconds) {
-            (Some(start), Some(end)) if kind_label(annotation) == "range" => {
-                format!("{} - {}", timecode(start), timecode(end))
-            }
+            (Some(start), Some(end)) if range => format!("{} - {}", timecode(start), timecode(end)),
             (Some(start), _) => timecode(start),
             _ => "time unknown".to_string(),
         };
@@ -267,160 +325,99 @@ impl Pdf {
             .unwrap_or("Uncategorised");
         let color = category
             .and_then(|entry| parse_color(&entry.color))
-            .unwrap_or((0.61, 0.64, 0.69));
+            .unwrap_or(FAINT_INK);
 
-        let comment_lines = self
-            .wrap(&annotation.comment, BODY_SIZE, CONTENT_WIDTH - 13.0, false)
-            .len();
-        let shot_path = annotation
-            .screenshot_path
-            .as_deref()
-            .filter(|_| options.include_screenshots);
-        let shot = shot_path.and_then(|path| load_screenshot(Path::new(path), self.quality.min_side()));
-        let draw = shot.as_ref().map(|shot| shot_size(shot.width, shot.height));
-        let screenshot_height = draw.map(|(_, height)| height);
-        let needed = 14.0
-            + 16.0
-            + comment_lines as f64 * 12.0
-            + screenshot_height.map(|height| height + 8.0).unwrap_or(0.0)
-            + 26.0;
+        self.text(left, top - 7.5, 9.0, true, &frame_text, FRAME_INK);
 
-        if needed <= PAGE_HEIGHT - MARGIN * 2.0 {
-            self.ensure(needed);
-        } else {
-            self.ensure(70.0);
-        }
+        let time_label = format!("Time: {time_text}");
+        self.text(left, top - 19.0, LABEL_SIZE, false, &time_label, FAINT_INK);
 
-        let top = self.y;
+        let panel_bottom = top - PANEL_TOP - PANEL_HEIGHT;
+        self.stroke_rect(left, panel_bottom, CELL_WIDTH, PANEL_HEIGHT, 0.8, FRAME_INK);
 
-        self.rect(MARGIN, top - 4.0, 7.0, 7.0, color);
-        self.text(
-            MARGIN + 13.0,
-            top - 4.0,
-            BODY_SIZE,
-            true,
-            &format!("{index}. {category_name}"),
-            (0.1, 0.13, 0.2),
-        );
-        let status_width = self.measure(status_label(annotation), SMALL_SIZE, true);
-        self.text(
-            PAGE_WIDTH - MARGIN - status_width,
-            top - 4.0,
-            SMALL_SIZE,
-            true,
-            status_label(annotation),
-            color,
-        );
-        self.y -= 14.0;
-        self.text(
-            MARGIN + 13.0,
-            self.y,
-            SMALL_SIZE,
-            false,
-            &format!("{frame_text} | {time_text} | pts {} - {}", annotation.start_pts, annotation.end_pts),
-            (0.42, 0.45, 0.5),
-        );
-        self.y -= 16.0;
-        self.y = self.paragraph(
-            MARGIN + 13.0,
-            BODY_SIZE,
-            &annotation.comment,
-            CONTENT_WIDTH - 13.0,
-            12.0,
-            false,
-            (0.12, 0.15, 0.21),
-        );
+        if let Some(shot) = shot {
+            let (draw_width, draw_height) = fit_size(
+                shot.width,
+                shot.height,
+                CELL_WIDTH - 8.0,
+                PANEL_HEIGHT - 8.0,
+            );
 
-        if shot_path.is_some() {
-            let frame = annotation
-                .screenshot_frame_index
-                .map(|value| format!("frame {value}"))
-                .unwrap_or_else(|| "captured frame".to_string());
-            let label = format!("Screenshot ({frame})");
+            if draw_width > 0.0 && draw_height > 0.0 {
+                let index = self.embed_image(shot);
+                let x = left + (CELL_WIDTH - draw_width) / 2.0;
+                let y = panel_bottom + (PANEL_HEIGHT - draw_height) / 2.0;
 
-            match (shot, draw) {
-                (Some(shot), Some((draw_width, draw_height))) => {
-                    self.screenshot(&shot, draw_width, draw_height, &label)
-                }
-                _ => self.missing_screenshot(&label),
+                self.content.push_str(&format!(
+                    "q {draw_width:.2} 0 0 {draw_height:.2} {x:.2} {y:.2} cm /Im{index} Do Q\n"
+                ));
+                self.stroke_rect(x, y, draw_width, draw_height, 0.5, SHOT_INK);
             }
         }
 
-        self.y -= 10.0;
-        self.rule();
-        self.y -= 16.0;
-    }
+        self.text(left, top - FEEDBACK_TOP, LABEL_SIZE, true, "FEEDBACK", LABEL_INK);
 
-    fn missing_screenshot(&mut self, label: &str) {
-        self.ensure(16.0);
-        self.text(
-            MARGIN + 13.0,
-            self.y,
-            SMALL_SIZE,
-            false,
-            &format!("{label} unavailable"),
-            (0.42, 0.45, 0.5),
-        );
-        self.y -= 12.0;
-    }
+        let mut last_line = top - COMMENT_TOP;
 
-    fn screenshot(&mut self, shot: &Shot, draw_width: f64, draw_height: f64, label: &str) {
-        let left = MARGIN + 13.0;
-
-        if draw_width <= 0.0 || draw_height <= 0.0 {
-            return;
+        for (index, line) in self
+            .wrap(&annotation.comment, VALUE_SIZE, CELL_WIDTH, false)
+            .into_iter()
+            .enumerate()
+        {
+            let y = top - COMMENT_TOP - index as f64 * VALUE_LEADING;
+            self.text(left, y, VALUE_SIZE, false, &line, INK);
+            last_line = y;
         }
 
-        let gap = 8.0;
+        let rule = last_line - FIELD_GAP;
+        self.field(left, rule, "CATEGORY", category_name, INK);
+        self.field(left, rule - FIELD_HEIGHT, "STATUS", status_label(annotation), color);
+    }
 
-        self.ensure(draw_height + gap + 10.0);
+    fn field(&mut self, left: f64, rule: f64, label: &str, value: &str, color: (f64, f64, f64)) {
+        self.stroke_line(left, rule, left + CELL_WIDTH, rule, 0.5, HAIRLINE);
+        self.text(left, rule - 10.0, LABEL_SIZE, true, label, LABEL_INK);
+        self.text(left, rule - 20.0, VALUE_SIZE, false, value, color);
+    }
 
-        let index = self.embed_image(shot);
-        self.y -= gap;
-
-        let top = self.y;
-
+    fn stroke_line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: (f64, f64, f64)) {
         self.content.push_str(&format!(
-            "q {:.2} 0 0 {:.2} {:.2} {:.2} cm /Im{} Do Q\n",
-            draw_width,
-            draw_height,
-            left,
-            top - draw_height,
-            index
+            "{:.3} {:.3} {:.3} RG {width:.2} w {x1:.2} {y1:.2} m {x2:.2} {y2:.2} l S\n",
+            color.0, color.1, color.2
         ));
-        self.text(
-            left + draw_width + 10.0,
-            top - 10.0,
-            SMALL_SIZE,
-            false,
-            label,
-            (0.42, 0.45, 0.5),
-        );
-        self.y = top - draw_height;
+    }
+
+    fn stroke_rect(
+        &mut self,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        stroke: f64,
+        color: (f64, f64, f64),
+    ) {
+        self.content.push_str(&format!(
+            "{:.3} {:.3} {:.3} RG {stroke:.2} w {x:.2} {y:.2} {width:.2} {height:.2} re S\n",
+            color.0, color.1, color.2
+        ));
     }
 
     fn section_title(&mut self, title: &str) {
         self.ensure(24.0);
-        self.text(MARGIN, self.y, 10.0, true, title, (0.1, 0.13, 0.2));
+        self.text(MARGIN, self.y, 10.0, true, title, HEADING_INK);
         self.y -= 16.0;
     }
 
     fn key_value(&mut self, label: &str, value: &str) {
         self.ensure(14.0);
-        self.text(MARGIN, self.y, SMALL_SIZE, true, &format!("{label}:"), (0.42, 0.45, 0.5));
-        self.text(MARGIN + 110.0, self.y, SMALL_SIZE, false, value, (0.1, 0.13, 0.2));
+        self.text(MARGIN, self.y, SMALL_SIZE, true, &format!("{label}:"), FAINT_INK);
+        self.text(MARGIN + 110.0, self.y, SMALL_SIZE, false, value, HEADING_INK);
         self.y -= 13.0;
     }
 
     fn rule(&mut self) {
         self.ensure(2.0);
-        self.content.push_str(&format!(
-            "0.84 0.86 0.9 RG 0.6 w {:.2} {:.2} m {:.2} {:.2} l S\n",
-            MARGIN,
-            self.y,
-            PAGE_WIDTH - MARGIN,
-            self.y
-        ));
+        self.stroke_line(MARGIN, self.y, PAGE_WIDTH - MARGIN, self.y, 0.6, HAIRLINE);
     }
 
     fn ensure(&mut self, height: f64) {
@@ -466,42 +463,6 @@ impl Pdf {
             ));
             cursor += width;
         }
-    }
-
-    fn rect(&mut self, x: f64, y: f64, width: f64, height: f64, color: (f64, f64, f64)) {
-        self.content.push_str(&format!(
-            "{:.3} {:.3} {:.3} rg {x:.2} {y:.2} {width:.2} {height:.2} re f 0 0 0 rg\n",
-            color.0,
-            color.1,
-            color.2
-        ));
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn paragraph(
-        &mut self,
-        x: f64,
-        size: f64,
-        value: &str,
-        max_width: f64,
-        leading: f64,
-        bold: bool,
-        color: (f64, f64, f64),
-    ) -> f64 {
-        let mut y = self.y;
-        let lines = self.wrap(value, size, max_width, bold);
-
-        for line in lines {
-            if y - leading < MARGIN {
-                self.finish_page();
-                y = self.y;
-            }
-
-            self.text(x, y, size, bold, &line, color);
-            y -= leading;
-        }
-
-        y
     }
 
     fn embed_font(&mut self, font: &EmbedFont, object_id: usize) {
@@ -707,22 +668,14 @@ fn assemble(objects: Vec<Vec<u8>>) -> Vec<u8> {
     output
 }
 
-fn shot_size(width: usize, height: usize) -> (f64, f64) {
+fn fit_size(width: usize, height: usize, max_width: f64, max_height: f64) -> (f64, f64) {
     if width == 0 || height == 0 {
         return (0.0, 0.0);
     }
 
-    let max_width = 180.0;
-    let max_height = (PAGE_HEIGHT - MARGIN * 2.0 - 40.0).min(240.0);
-    let mut draw_width = max_width;
-    let mut draw_height = draw_width * height as f64 / width as f64;
+    let scale = (max_width / width as f64).min(max_height / height as f64);
 
-    if draw_height > max_height {
-        draw_height = max_height;
-        draw_width = draw_height * width as f64 / height as f64;
-    }
-
-    (draw_width, draw_height)
+    (width as f64 * scale, height as f64 * scale)
 }
 
 struct Shot {
@@ -1175,8 +1128,11 @@ mod tests {
         project.annotations.push(second);
 
         let mut pdf = Pdf::new(&ExportOptions::default());
-        pdf.entry(&project, &project.annotations[0], 1, &options);
-        pdf.entry(&project, &project.annotations[1], 2, &options);
+        pdf.entries(
+            &project,
+            &[&project.annotations[0], &project.annotations[1]],
+            &options,
+        );
 
         let content = pdf.content.clone();
         let mut image = None;
@@ -1196,7 +1152,7 @@ mod tests {
         let (image_x, image_y, image_width, image_height) =
             image.expect("screenshot should be drawn");
 
-        assert!(image_height > 100.0);
+        assert!(image_height > 80.0);
 
         let mut overlapped = Vec::new();
 
@@ -1329,7 +1285,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_with_a_screenshot_moves_to_a_new_page_instead_of_splitting() {
+    fn a_frame_with_a_screenshot_moves_to_a_new_page_instead_of_splitting() {
         let dir = std::env::temp_dir().join(format!("wichframe-pdf-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir should exist");
         let shot = dir.join("frame.png");
@@ -1341,7 +1297,11 @@ mod tests {
 
         let mut pdf = Pdf::new(&ExportOptions::default());
         pdf.y = MARGIN + 60.0;
-        pdf.entry(&project, &project.annotations[0], 1, &ExportOptions::default());
+        pdf.entries(
+            &project,
+            &[&project.annotations[0]],
+            &ExportOptions::default(),
+        );
 
         assert_eq!(pdf.pages.len(), 1);
         assert!(!pdf.pages[0].content.contains("Do Q"));
