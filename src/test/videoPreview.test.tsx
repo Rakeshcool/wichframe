@@ -119,4 +119,37 @@ describe("VideoPreview playhead", () => {
       );
     });
   });
+
+  it("seeks the clip when the timeline indicator is clicked or dragged", async () => {
+    const { video } = mountVideo();
+    const indicator = screen.getByRole("progressbar");
+    const track = indicator.firstElementChild as HTMLElement;
+
+    track.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        width: 200,
+      }) as DOMRect;
+
+    fireEvent.pointerDown(indicator, {
+      button: 0,
+      clientX: 200,
+      pointerId: 1,
+    });
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().seekRequest?.seconds).toBeCloseTo(1);
+    });
+    expect(video.currentTime).toBeCloseTo(1);
+
+    fireEvent.pointerMove(indicator, {
+      clientX: 250,
+      pointerId: 1,
+    });
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().seekRequest?.seconds).toBeCloseTo(1.5);
+    });
+    expect(video.currentTime).toBeCloseTo(1.5);
+  });
 });

@@ -29,6 +29,7 @@ export function VideoPreview() {
   const setPlayheadFrame = useWorkspaceStore(
     (state) => state.setPlayheadFrame,
   );
+  const requestSeek = useWorkspaceStore((state) => state.requestSeek);
 
   const media = project?.media ?? null;
   const rate = media?.nominalFrameRate ?? null;
@@ -37,6 +38,7 @@ export function VideoPreview() {
   const frameSeconds = frameIndex?.seconds ?? null;
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const scrubTrackRef = useRef<HTMLDivElement>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -245,6 +247,22 @@ export function VideoPreview() {
       ? Math.min(1, Math.max(0, currentTime / durationSeconds))
       : 0;
 
+  const seekFromPointer = useCallback(
+    (clientX: number) => {
+      const track = scrubTrackRef.current;
+
+      if (!track || !durationSeconds) {
+        return;
+      }
+
+      const rect = track.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+
+      requestSeek(ratio * durationSeconds);
+    },
+    [durationSeconds, requestSeek],
+  );
+
   return (
     <section className="flex min-h-0 flex-1 flex-col bg-canvas">
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-6">
@@ -343,21 +361,37 @@ export function VideoPreview() {
           aria-valuemax={100}
           aria-valuenow={Math.round(clipProgress * 100)}
           aria-valuetext={formatDuration(currentTime)}
-          className="relative h-5 shrink-0"
+          onPointerDown={(event) => {
+            if (event.button !== 0) {
+              return;
+            }
+
+            event.currentTarget.setPointerCapture(event.pointerId);
+            seekFromPointer(event.clientX);
+          }}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              seekFromPointer(event.clientX);
+            }
+          }}
+          className="relative h-8 shrink-0 cursor-pointer touch-none"
         >
-          <div className="absolute inset-x-1.5 top-[3px] h-0.5 bg-[#1f2530]">
+          <div
+            ref={scrubTrackRef}
+            className="absolute inset-x-2.5 top-2 h-[3px] bg-[#1f2530]"
+          >
             <div
               className="h-full bg-[#22c55e]"
               style={{ width: `${clipProgress * 100}%` }}
             />
             <svg
-              viewBox="0 0 12 13"
+              viewBox="0 0 20 20"
               aria-hidden="true"
-              className="absolute top-0 h-[13px] w-3 -translate-x-1/2 text-[#22c55e]"
+              className="absolute top-0 h-5 w-5 -translate-x-1/2 text-[#22c55e]"
               style={{ left: `${clipProgress * 100}%` }}
             >
-              <path d="M0 0h12L6 6 0 0Z" fill="currentColor" />
-              <rect x="5.4" y="5.4" width="1.2" height="7.6" fill="currentColor" />
+              <path d="M0 0h20L10 9 0 0Z" fill="currentColor" />
+              <rect x="9.3" y="8.4" width="1.4" height="11.6" fill="currentColor" />
             </svg>
           </div>
         </div>

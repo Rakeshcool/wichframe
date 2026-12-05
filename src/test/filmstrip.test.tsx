@@ -161,4 +161,50 @@ describe("Filmstrip frame identity", () => {
     );
     expect(placeholders).toHaveLength(1);
   });
+
+  it("scrubs the clip while the left button is held and dragged", async () => {
+    setupFilmstrip();
+    const group = screen.getByRole("group", { name: "Filmstrip frames" });
+    const cell = 56;
+
+    group.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        width: cell * FRAME_COUNT,
+      }) as DOMRect;
+
+    fireEvent.pointerDown(group, {
+      button: 0,
+      clientX: cell * 3,
+      pointerId: 1,
+    });
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().seekRequest?.seconds).toBeCloseTo(
+        index.seconds[3],
+      );
+    });
+
+    fireEvent.pointerMove(group, { clientX: cell * 9, pointerId: 1 });
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().seekRequest?.seconds).toBeCloseTo(
+        index.seconds[9],
+      );
+    });
+
+    fireEvent.pointerMove(group, { clientX: cell * 20, pointerId: 1 });
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().seekRequest?.seconds).toBeCloseTo(
+        index.seconds[20],
+      );
+    });
+
+    fireEvent.pointerUp(group, { clientX: cell * 20, pointerId: 1 });
+
+    expect(useWorkspaceStore.getState().seekRequest?.seconds).toBeCloseTo(
+      index.seconds[20],
+    );
+  });
 });

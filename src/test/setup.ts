@@ -42,6 +42,21 @@ class ResizeObserverStub {
 
 vi.stubGlobal("ResizeObserver", ResizeObserverStub);
 
+const capturedPointers = new Set<number>();
+
+Element.prototype.setPointerCapture = function (pointerId: number) {
+  capturedPointers.add(pointerId);
+};
+
+Element.prototype.hasPointerCapture = function (pointerId: number) {
+  return capturedPointers.has(pointerId);
+};
+
+Element.prototype.releasePointerCapture = function (pointerId: number) {
+  capturedPointers.delete(pointerId);
+};
+
 afterEach(() => {
+  capturedPointers.clear();
   cleanup();
 });

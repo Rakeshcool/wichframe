@@ -262,9 +262,11 @@ export function Filmstrip() {
     const drag = dragRef.current;
     const index = pendingMoveRef.current;
 
-    if (!drag || index === null) {
+    if (!drag || index === null || !seconds) {
       return;
     }
+
+    requestSeek(seconds[index]);
 
     const next = {
       start: Math.min(drag.anchor, index),
@@ -321,12 +323,8 @@ export function Filmstrip() {
     dragRef.current = null;
     event.currentTarget.releasePointerCapture(event.pointerId);
 
-    const finalSelection = useWorkspaceStore.getState().selection;
-
-    if (finalSelection && seconds) {
-      requestSeek(
-        seconds[Math.min(finalSelection.start, seconds.length - 1)],
-      );
+    if (seconds) {
+      requestSeek(seconds[frameAt(event.clientX)]);
     }
   };
 
