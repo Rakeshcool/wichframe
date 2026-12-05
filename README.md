@@ -1,5 +1,7 @@
 # Wichframe
 
+![Wichframe logo: a witch flying on a broom above the Wichframe wordmark](docs/wichframe-logo.webp)
+
 Wichframe is a frame-accurate video review desktop app for Windows. Import a clip, decode every presentation frame, annotate points and ranges against exact timestamps, and export structured feedback without sending media off the machine.
 
 Built with Tauri 2, Rust, React, TypeScript, and SQLite.
