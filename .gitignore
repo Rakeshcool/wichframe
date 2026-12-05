@@ -9,3 +9,5 @@ src-tauri/binaries/*.exe
 *.log
 cache/
 projects/
+AGENT.md
+changelog
