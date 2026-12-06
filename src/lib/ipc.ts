@@ -170,6 +170,12 @@ export function deleteAnnotation(annotationId: string): Promise<Project> {
   return call<Project>("delete_annotation", { annotationId });
 }
 
+export function restoreAnnotation(
+  annotationId: string,
+): Promise<AnnotationResult> {
+  return call<AnnotationResult>("restore_annotation", { annotationId });
+}
+
 export function saveCategory(input: CategoryInput): Promise<Project> {
   return call<Project>("save_category", { input });
 }

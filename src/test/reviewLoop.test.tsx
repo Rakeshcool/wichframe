@@ -175,15 +175,9 @@ describe("review loop", () => {
       project = { ...project, annotations: [] };
       return project;
     });
-    vi.mocked(ipc.saveAnnotation).mockImplementation(async (input) => {
-      const annotation = makeAnnotation({
-        id: "annotation-restored",
-        comment: input.comment,
-        status: input.status,
-        priority: input.priority,
-      });
-      project = { ...project, annotations: [annotation] };
-      return { project, annotation };
+    vi.mocked(ipc.restoreAnnotation).mockImplementation(async () => {
+      project = { ...project, annotations: [original] };
+      return { project, annotation: original };
     });
 
     await useWorkspaceStore.getState().deleteAnnotation(original.id);
@@ -197,17 +191,10 @@ describe("review loop", () => {
 
     await useWorkspaceStore.getState().undoDelete();
 
-    expect(ipc.saveAnnotation).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: null,
-        comment: "restore me",
-        priority: "high",
-        screenshotPath: null,
-      }),
-    );
+    expect(ipc.restoreAnnotation).toHaveBeenCalledWith(original.id);
     expect(useWorkspaceStore.getState().lastDeletedAnnotation).toBeNull();
     expect(useWorkspaceStore.getState().notice).toBe(
-      "Feedback restored without its screenshot.",
+      "Feedback restored with its screenshot.",
     );
     expect(useWorkspaceStore.getState().project?.annotations).toHaveLength(1);
   });

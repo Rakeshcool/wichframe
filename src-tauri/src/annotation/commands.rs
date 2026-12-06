@@ -9,7 +9,7 @@ use crate::error::AppError;
 use crate::index::load_index;
 use crate::project::model::{now_rfc3339, Annotation, Project};
 use crate::project::session;
-use crate::project::state::AppState;
+use crate::project::state::{AppState, PendingDelete};
 use crate::project::store::ProjectStore;
 use crate::storage;
 use crate::tools;
@@ -94,9 +94,10 @@ pub fn delete_annotation(
 ) -> Result<Project, AppError> {
     let store = ProjectStore::new(&app)?;
 
-    let (project, path, project_id, orphaned) = {
+    let (project, path, expired) = {
         let mut open = state.open.lock().map_err(|_| AppError::StateLock)?;
         let open_project = open.as_mut().ok_or(AppError::NoOpenProject)?;
+        let project_id = open_project.project.id.clone();
         let removed = open_project
             .project
             .annotations
@@ -108,34 +109,181 @@ pub fn delete_annotation(
             .project
             .annotations
             .retain(|annotation| annotation.id != annotation_id);
-        let orphaned = orphaned_screenshot(&open_project.project.annotations, removed.as_ref());
+        let expired = match removed {
+            Some(annotation) => {
+                let mut pending = state
+                    .pending_deletes
+                    .lock()
+                    .map_err(|_| AppError::StateLock)?;
+
+                stage_delete(
+                    &mut pending,
+                    &project_id,
+                    &open_project.project.annotations,
+                    annotation,
+                )
+            }
+            None => Vec::new(),
+        };
         open_project.project.updated_at = now_rfc3339();
 
         (
             open_project.project.clone(),
             open_project.path.clone(),
-            open_project.project.id.clone(),
-            orphaned,
+            expired,
+        )
+    };
+
+    session::save_open(&app, &store, &path, &project)?;
+    discard_screenshots(&store, &project.id, &expired);
+
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn restore_annotation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    annotation_id: String,
+) -> Result<AnnotationResult, AppError> {
+    let store = ProjectStore::new(&app)?;
+
+    let (project, path, annotation) = {
+        let mut open = state.open.lock().map_err(|_| AppError::StateLock)?;
+        let open_project = open.as_mut().ok_or(AppError::NoOpenProject)?;
+        let project_id = open_project.project.id.clone();
+        let entry = {
+            let mut pending = state
+                .pending_deletes
+                .lock()
+                .map_err(|_| AppError::StateLock)?;
+
+            take_pending(&mut pending, &project_id, &annotation_id)
+        }
+        .ok_or_else(|| {
+            AppError::InvalidAnnotation("that feedback can no longer be restored".to_string())
+        })?;
+        let mut annotation = restore_entry(entry);
+
+        annotation.updated_at = now_rfc3339();
+        open_project
+            .project
+            .annotations
+            .retain(|entry| entry.id != annotation.id);
+        open_project.project.annotations.push(annotation.clone());
+        open_project.project.updated_at = now_rfc3339();
+
+        (
+            open_project.project.clone(),
+            open_project.path.clone(),
+            annotation,
         )
     };
 
     session::save_open(&app, &store, &path, &project)?;
 
-    if let Some(screenshot) = orphaned {
-        let directory = store.project_dir(&project_id).join("screenshots");
-        let _ = storage::remove_within(&directory, Path::new(&screenshot));
+    Ok(AnnotationResult {
+        project,
+        annotation,
+    })
+}
+
+pub fn discard_pending_deletes(
+    state: &AppState,
+    store: &ProjectStore,
+    project_id: &str,
+    annotations: &[Annotation],
+) {
+    let expired = {
+        let Ok(mut pending) = state.pending_deletes.lock() else {
+            return;
+        };
+        let expired = expired_screenshots(&pending, project_id, annotations);
+
+        pending.retain(|entry| entry.project_id != project_id);
+
+        expired
+    };
+
+    discard_screenshots(store, project_id, &expired);
+}
+
+fn stage_delete(
+    pending: &mut Vec<PendingDelete>,
+    project_id: &str,
+    annotations: &[Annotation],
+    removed: Annotation,
+) -> Vec<String> {
+    let owned_screenshot = orphaned_screenshot(annotations, Some(&removed));
+    let expired = expired_screenshots(pending, project_id, annotations);
+
+    pending.retain(|entry| entry.project_id != project_id);
+    pending.push(PendingDelete {
+        project_id: project_id.to_string(),
+        annotation: removed,
+        owned_screenshot,
+    });
+
+    expired
+}
+
+fn expired_screenshots(
+    pending: &[PendingDelete],
+    project_id: &str,
+    annotations: &[Annotation],
+) -> Vec<String> {
+    pending
+        .iter()
+        .filter(|entry| entry.project_id == project_id)
+        .filter_map(|entry| entry.owned_screenshot.as_deref())
+        .filter(|path| !path_in_use(annotations, path))
+        .map(str::to_string)
+        .collect()
+}
+
+fn take_pending(
+    pending: &mut Vec<PendingDelete>,
+    project_id: &str,
+    annotation_id: &str,
+) -> Option<PendingDelete> {
+    let position = pending
+        .iter()
+        .position(|entry| entry.project_id == project_id && entry.annotation.id == annotation_id)?;
+
+    Some(pending.remove(position))
+}
+
+fn restore_entry(entry: PendingDelete) -> Annotation {
+    let mut annotation = entry.annotation;
+
+    if let Some(path) = annotation.screenshot_path.clone() {
+        if !Path::new(&path).is_file() {
+            annotation.screenshot_path = None;
+            annotation.screenshot_frame_index = None;
+        }
     }
 
-    Ok(project)
+    annotation
+}
+
+fn path_in_use(annotations: &[Annotation], path: &str) -> bool {
+    annotations
+        .iter()
+        .any(|annotation| annotation.screenshot_path.as_deref() == Some(path))
+}
+
+fn discard_screenshots(store: &ProjectStore, project_id: &str, paths: &[String]) {
+    let directory = store.project_dir(project_id).join("screenshots");
+
+    for path in paths {
+        let _ = storage::remove_within(&directory, Path::new(path));
+    }
 }
 
 fn orphaned_screenshot(annotations: &[Annotation], removed: Option<&Annotation>) -> Option<String> {
     let path = removed?.screenshot_path.clone()?;
-    let still_used = annotations
-        .iter()
-        .any(|annotation| annotation.screenshot_path.as_deref() == Some(path.as_str()));
 
-    if still_used {
+    if path_in_use(annotations, &path) {
         None
     } else {
         Some(path)
@@ -298,5 +446,88 @@ mod tests {
 
         assert_eq!(orphaned_screenshot(&[], Some(&removed)), None);
         assert_eq!(orphaned_screenshot(&[], None), None);
+    }
+
+    #[test]
+    fn deleting_keeps_the_screenshot_until_undo_is_taken() {
+        let root = std::env::temp_dir().join(format!("wichframe-undo-{}", uuid::Uuid::new_v4()));
+        let screenshots = root.join("screenshots");
+        std::fs::create_dir_all(&screenshots).unwrap();
+        let shot = screenshots.join("media-000010.png");
+        std::fs::write(&shot, b"png").unwrap();
+        let shot_text = shot.to_string_lossy().to_string();
+        let removed = annotation("gone", Some(&shot_text));
+        let mut pending = Vec::new();
+
+        let expired = stage_delete(&mut pending, "project", &[], removed);
+
+        assert!(expired.is_empty());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            pending[0].owned_screenshot.as_deref(),
+            Some(shot_text.as_str())
+        );
+        assert!(
+            shot.is_file(),
+            "the screenshot must survive until undo expires"
+        );
+
+        let restored =
+            take_pending(&mut pending, "project", "gone").expect("undo should be available");
+        let restored = restore_entry(restored);
+
+        assert_eq!(restored.id, "gone");
+        assert_eq!(
+            restored.screenshot_path.as_deref(),
+            Some(shot_text.as_str())
+        );
+        assert_eq!(restored.screenshot_frame_index, Some(0));
+        assert!(shot.is_file());
+        assert!(pending.is_empty());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_newer_delete_expires_the_previous_undo() {
+        let first = annotation("first", Some("C:/project/screenshots/a.png"));
+        let second = annotation("second", Some("C:/project/screenshots/b.png"));
+        let mut pending = Vec::new();
+
+        assert!(stage_delete(&mut pending, "project", &[], first).is_empty());
+        let expired = stage_delete(&mut pending, "project", &[], second);
+
+        assert_eq!(expired, vec!["C:/project/screenshots/a.png".to_string()]);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].annotation.id, "second");
+        assert!(take_pending(&mut pending, "project", "first").is_none());
+    }
+
+    #[test]
+    fn a_shared_screenshot_is_not_owned_by_the_undo() {
+        let shared = "C:/project/screenshots/a.png";
+        let kept = annotation("kept", Some(shared));
+        let removed = annotation("gone", Some(shared));
+        let mut pending = Vec::new();
+
+        stage_delete(&mut pending, "project", &[kept], removed);
+
+        assert_eq!(pending[0].owned_screenshot, None);
+    }
+
+    #[test]
+    fn restoring_clears_a_screenshot_that_no_longer_exists() {
+        let missing = std::env::temp_dir()
+            .join(format!("wichframe-missing-{}", uuid::Uuid::new_v4()))
+            .join("shot.png");
+        let missing_text = missing.to_string_lossy().to_string();
+        let removed = annotation("gone", Some(&missing_text));
+        let mut pending = Vec::new();
+
+        stage_delete(&mut pending, "project", &[], removed);
+        let restored = restore_entry(pending.remove(0));
+
+        assert_eq!(restored.screenshot_path, None);
+        assert_eq!(restored.screenshot_frame_index, None);
     }
 }

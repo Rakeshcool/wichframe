@@ -67,5 +67,6 @@ export function createIpcMock() {
     saveCategory: vi.fn(),
     saveAnnotation: vi.fn(),
     deleteAnnotation: vi.fn(),
+    restoreAnnotation: vi.fn(),
   };
 }

@@ -45,6 +45,16 @@ pub fn create_project(
     );
 
     let mut open = state.open.lock().map_err(|_| AppError::StateLock)?;
+
+    if let Some(previous) = open.as_ref() {
+        crate::annotation::commands::discard_pending_deletes(
+            &state,
+            &store,
+            &previous.project.id,
+            &previous.project.annotations,
+        );
+    }
+
     *open = Some(OpenProject {
         project: project.clone(),
         path,
@@ -82,6 +92,16 @@ pub fn open_project(
     );
 
     let mut open = state.open.lock().map_err(|_| AppError::StateLock)?;
+
+    if let Some(previous) = open.as_ref() {
+        crate::annotation::commands::discard_pending_deletes(
+            &state,
+            &store,
+            &previous.project.id,
+            &previous.project.annotations,
+        );
+    }
+
     *open = Some(OpenProject {
         project: project.clone(),
         path: resolved,
@@ -120,7 +140,17 @@ pub fn save_project(
 
 #[tauri::command]
 pub fn close_project(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    let store = ProjectStore::new(&app)?;
     let mut open = state.open.lock().map_err(|_| AppError::StateLock)?;
+
+    if let Some(project) = open.as_ref() {
+        crate::annotation::commands::discard_pending_deletes(
+            &state,
+            &store,
+            &project.project.id,
+            &project.project.annotations,
+        );
+    }
 
     if let Some(project) = open.take() {
         drop(open);

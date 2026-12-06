@@ -36,6 +36,7 @@ pub fn run() {
             index::commands::frame_index,
             annotation::commands::save_annotation,
             annotation::commands::delete_annotation,
+            annotation::commands::restore_annotation,
             annotation::commands::save_category,
             annotation::commands::capture_frame,
             export::commands::export_project,

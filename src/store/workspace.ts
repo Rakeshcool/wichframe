@@ -735,18 +735,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       set({ busy: true, error: null, notice: null });
 
       try {
-        const result = await ipc.saveAnnotation({
-          id: null,
-          kind: annotation.kind,
-          startFrameIndex: annotation.startFrameIndex,
-          endFrameIndex: annotation.endFrameIndex,
-          categoryId: annotation.categoryId,
-          comment: annotation.comment,
-          status: annotation.status,
-          priority: annotation.priority,
-          screenshotPath: null,
-          screenshotFrameIndex: null,
-        });
+        const result = await ipc.restoreAnnotation(annotation.id);
 
         set({
           project: result.project,
@@ -754,8 +743,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           selectedAnnotationId: result.annotation.id,
           editingAnnotationId: result.annotation.id,
           lastDeletedAnnotation: null,
-          notice: annotation.screenshotPath
-            ? "Feedback restored without its screenshot."
+          notice: result.annotation.screenshotPath
+            ? "Feedback restored with its screenshot."
             : "Feedback restored.",
           saveState: "saved",
           savedAt: result.project.updatedAt,
