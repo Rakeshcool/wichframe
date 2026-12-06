@@ -14,8 +14,8 @@ Built with Tauri 2, Rust, React, TypeScript, and SQLite.
 
 Download the prebuilt Windows binary from the [latest GitHub release](https://github.com/Rakeshcool/wichframe/releases/latest). No Node.js or Rust installation is required.
 
-- **Installer:** run `Wichframe_0.2.1_x64_en-US.msi`. This is the simplest option.
-- **Portable:** extract `Wichframe_0.2.1_portable_x64.zip`, keep the included files together, and run `wichframe.exe`.
+- **Installer:** run `Wichframe_0.3.0_x64_en-US.msi`. This is the simplest option.
+- **Portable:** extract `Wichframe_0.3.0_portable_x64.zip`, keep the included files together, and run `wichframe.exe`.
 
 ## Features
 
