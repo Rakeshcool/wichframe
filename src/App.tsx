@@ -113,14 +113,14 @@ export default function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useWorkspaceStore.getState();
       const target = event.target as HTMLElement | null;
+      const key = event.key.toLowerCase();
       const typing =
         target !== null &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
-      const blocked =
-        typing ||
+      const dialogOpen =
         state.dialogOpen ||
         state.exportDialogOpen ||
         state.categoryDialogOpen ||
@@ -128,19 +128,13 @@ export default function App() {
         state.shortcutHelpOpen;
 
       if (event.ctrlKey || event.metaKey) {
-        if (event.key.toLowerCase() === "z" && !blocked && !state.busy) {
+        if (key === "z" && !typing && !dialogOpen && !state.busy) {
           event.preventDefault();
           void state.undoDelete();
-
-          return;
-        }
-
-        if (event.key.toLowerCase() === "s") {
+        } else if (key === "s") {
           event.preventDefault();
           void state.saveProject();
-        }
-
-        if (event.key.toLowerCase() === "o") {
+        } else if (key === "o") {
           event.preventDefault();
           void state.openProjectFromDialog();
         }
@@ -162,7 +156,7 @@ export default function App() {
         return;
       }
 
-      if (blocked || event.altKey) {
+      if (typing || dialogOpen || event.altKey) {
         return;
       }
 
@@ -173,19 +167,14 @@ export default function App() {
         return;
       }
 
-      if (event.key.toLowerCase() === "e" && state.project && !state.busy) {
+      if (key === "e" && state.project && !state.busy) {
         event.preventDefault();
         state.setExportDialogOpen(true);
 
         return;
       }
 
-      if (
-        event.key.toLowerCase() === "n" &&
-        state.project &&
-        state.frameIndex &&
-        !state.busy
-      ) {
+      if (key === "n" && state.project && state.frameIndex && !state.busy) {
         event.preventDefault();
 
         if (!state.selection) {
@@ -198,18 +187,13 @@ export default function App() {
         }
 
         state.focusComment();
+
+        return;
       }
 
-      if (event.key === "Delete" && state.project && !state.busy) {
-        const annotationId =
-          state.editingAnnotationId ?? state.selectedAnnotationId;
-
-        if (!annotationId) {
-          return;
-        }
-
+      if (key === "delete" && state.editingAnnotationId && !state.busy) {
         event.preventDefault();
-        void state.deleteAnnotation(annotationId);
+        void state.deleteAnnotation(state.editingAnnotationId);
       }
     };
 

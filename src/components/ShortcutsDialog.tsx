@@ -12,7 +12,7 @@ const SHORTCUTS: Array<{ keys: string[]; action: string }> = [
   { keys: ["←", "→"], action: "Step one frame back or forward" },
   { keys: ["Shift", "← / →"], action: "Step ten frames back or forward" },
   { keys: ["N"], action: "Write feedback for the current selection" },
-  { keys: ["Delete"], action: "Delete the selected or edited feedback" },
+  { keys: ["Delete"], action: "Delete the feedback being edited" },
   { keys: ["Ctrl", "Z"], action: "Undo the last feedback delete" },
   { keys: ["Esc"], action: "Clear the selection or close the editor" },
   { keys: ["Ctrl", "S"], action: "Save the project" },

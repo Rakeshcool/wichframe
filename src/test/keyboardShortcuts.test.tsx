@@ -59,9 +59,26 @@ describe("keyboard shortcuts", () => {
     expect(useWorkspaceStore.getState().editingAnnotationId).toBeNull();
   });
 
-  it("ignores Delete when nothing is selected", async () => {
+  it("leaves a saved entry alone when it is only selected", async () => {
+    const saved = makeAnnotation({ id: "annotation-keyboard-saved" });
+
     useWorkspaceStore.setState({
-      project: makeProject(),
+      project: makeProject({ annotations: [saved] }),
+      frameIndex: makeFrameIndex(),
+      selection: { start: saved.startFrameIndex, end: saved.startFrameIndex + 1 },
+      selectedAnnotationId: saved.id,
+      editingAnnotationId: null,
+    });
+
+    await renderApp();
+    fireEvent.keyDown(window, { key: "Delete" });
+
+    expect(ipc.deleteAnnotation).not.toHaveBeenCalled();
+  });
+
+  it("ignores Delete when nothing is open", async () => {
+    useWorkspaceStore.setState({
+      project: makeProject({ annotations: [makeAnnotation()] }),
       frameIndex: makeFrameIndex(),
     });
 
