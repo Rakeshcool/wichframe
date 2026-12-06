@@ -224,9 +224,20 @@ export function exportProject(
   return call<ExportResult>("export_project", { format, options, path });
 }
 
+const EXPORT_EXTENSIONS: Record<ExportFormat, string> = {
+  json: "json",
+  csv: "csv",
+  pdf: "pdf",
+  markdown: "md",
+};
+
+export function exportExtension(format: ExportFormat): string {
+  return EXPORT_EXTENSIONS[format];
+}
+
 export async function pickExportPath(
   defaultName: string,
-  extension: ExportFormat,
+  format: ExportFormat,
 ): Promise<string | null> {
   if (!isDesktopShell()) {
     throw DESKTOP_SHELL_REQUIRED;
@@ -235,7 +246,12 @@ export async function pickExportPath(
   const selection = await saveDialog({
     title: "Export review",
     defaultPath: defaultName,
-    filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    filters: [
+      {
+        name: format === "markdown" ? "Markdown" : format.toUpperCase(),
+        extensions: [exportExtension(format)],
+      },
+    ],
   });
 
   return typeof selection === "string" ? selection : null;

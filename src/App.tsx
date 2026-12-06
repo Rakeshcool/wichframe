@@ -5,6 +5,7 @@ import { FeedbackPanel } from "@/components/FeedbackPanel";
 import { Filmstrip } from "@/components/Filmstrip";
 import { ProjectDialog } from "@/components/ProjectDialog";
 import { SettingsDialog } from "@/components/SettingsDialog";
+import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { TopBar } from "@/components/TopBar";
 import { VideoPreview } from "@/components/VideoPreview";
 import { isDesktopShell } from "@/lib/ipc";
@@ -18,6 +19,10 @@ function ShellNotice() {
   const dismissError = useWorkspaceStore((state) => state.dismissError);
   const notice = useWorkspaceStore((state) => state.notice);
   const dismissNotice = useWorkspaceStore((state) => state.dismissNotice);
+  const lastDeletedAnnotation = useWorkspaceStore(
+    (state) => state.lastDeletedAnnotation,
+  );
+  const undoDelete = useWorkspaceStore((state) => state.undoDelete);
 
   if (error) {
     return (
@@ -62,6 +67,15 @@ function ShellNotice() {
         <p className="min-w-0 flex-1 truncate text-[12px] text-[#a7f3c9]">
           {notice}
         </p>
+        {lastDeletedAnnotation && notice.startsWith("Deleted feedback") ? (
+          <button
+            type="button"
+            onClick={() => void undoDelete()}
+            className="shrink-0 text-[11px] font-medium text-[#6ee7a8] hover:text-white"
+          >
+            Undo
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={dismissNotice}
@@ -140,8 +154,16 @@ export default function App() {
         state.dialogOpen ||
         state.exportDialogOpen ||
         state.categoryDialogOpen ||
-        state.settingsDialogOpen
+        state.settingsDialogOpen ||
+        state.shortcutHelpOpen
       ) {
+        return;
+      }
+
+      if (event.key === "?") {
+        event.preventDefault();
+        state.setShortcutHelpOpen(true);
+
         return;
       }
 
@@ -193,6 +215,7 @@ export default function App() {
       <CategoryDialog />
       <ExportDialog />
       <SettingsDialog />
+      <ShortcutsDialog />
     </div>
   );
 }

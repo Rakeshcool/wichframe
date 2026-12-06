@@ -5,6 +5,7 @@ import type { SaveState } from "@/types/events";
 import type {
   Annotation,
   AnnotationKind,
+  AnnotationPriority,
   AnnotationStatus,
   AppInfo,
   CategoryInput,
@@ -46,6 +47,7 @@ export interface AnnotationDraft {
   categoryId: string;
   comment: string;
   status: AnnotationStatus;
+  priority: AnnotationPriority | null;
   screenshotPath: string | null;
   screenshotFrameIndex: number | null;
   captureScreenshot: boolean;
@@ -76,6 +78,9 @@ interface WorkspaceState {
   selection: FrameSelection | null;
   selectedAnnotationId: string | null;
   editingAnnotationId: string | null;
+  loopSelection: boolean;
+  shortcutHelpOpen: boolean;
+  lastDeletedAnnotation: Annotation | null;
   commentFocusToken: number;
   bootstrap: () => Promise<void>;
   createProject: (name: string) => Promise<void>;
@@ -90,6 +95,10 @@ interface WorkspaceState {
   requestSeek: (seconds: number) => void;
   setPlayheadFrame: (frame: number | null) => void;
   setSelection: (selection: FrameSelection | null) => void;
+  setLoopSelection: (loop: boolean) => void;
+  setShortcutHelpOpen: (open: boolean) => void;
+  setNotice: (notice: string | null) => void;
+  undoDelete: () => Promise<void>;
   selectAnnotation: (annotationId: string) => void;
   setEditingAnnotation: (annotationId: string | null) => void;
   focusComment: () => void;
@@ -158,6 +167,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       selection: null,
       selectedAnnotationId: null,
       editingAnnotationId: null,
+      lastDeletedAnnotation: null,
     });
 
     void get().refreshFrameIndex();
@@ -202,6 +212,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     selection: null,
     selectedAnnotationId: null,
     editingAnnotationId: null,
+    loopSelection: false,
+    shortcutHelpOpen: false,
+    lastDeletedAnnotation: null,
     commentFocusToken: 0,
 
     bootstrap: async () => {
@@ -260,6 +273,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             selection: null,
             selectedAnnotationId: null,
             editingAnnotationId: null,
+            lastDeletedAnnotation: null,
           }),
         onIndexingProgress: (payload) => {
           const media = get().project?.media ?? null;
@@ -432,6 +446,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           selection: null,
           selectedAnnotationId: null,
           editingAnnotationId: null,
+          lastDeletedAnnotation: null,
         });
       } catch (error) {
         set({ error: ipc.toIpcError(error) });
@@ -569,6 +584,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       });
     },
 
+    setLoopSelection: (loop) => set({ loopSelection: loop }),
+
+    setShortcutHelpOpen: (open) => set({ shortcutHelpOpen: open }),
+
+    setNotice: (notice) => set({ notice }),
+
     selectAnnotation: (annotationId) => {
       const project = get().project;
       const annotation = project?.annotations.find(
@@ -622,7 +643,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         categoryId: draft.categoryId,
         comment: draft.comment,
         status: draft.status,
-        priority: null,
+        priority: draft.priority,
       };
       let result: Awaited<ReturnType<typeof ipc.saveAnnotation>>;
 
@@ -677,6 +698,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     deleteAnnotation: async (annotationId) => {
+      const removed =
+        get().project?.annotations.find((entry) => entry.id === annotationId) ??
+        null;
+
       set({ busy: true, error: null });
 
       try {
@@ -687,8 +712,53 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           selection: null,
           selectedAnnotationId: null,
           editingAnnotationId: null,
+          lastDeletedAnnotation: removed,
+          notice: removed
+            ? `Deleted feedback on frame ${removed.startFrameIndex}.`
+            : null,
           saveState: "saved",
           savedAt: project.updatedAt,
+          busy: false,
+        });
+      } catch (error) {
+        set({ error: ipc.toIpcError(error), busy: false });
+      }
+    },
+
+    undoDelete: async () => {
+      const annotation = get().lastDeletedAnnotation;
+
+      if (!annotation || !get().project) {
+        return;
+      }
+
+      set({ busy: true, error: null, notice: null });
+
+      try {
+        const result = await ipc.saveAnnotation({
+          id: null,
+          kind: annotation.kind,
+          startFrameIndex: annotation.startFrameIndex,
+          endFrameIndex: annotation.endFrameIndex,
+          categoryId: annotation.categoryId,
+          comment: annotation.comment,
+          status: annotation.status,
+          priority: annotation.priority,
+          screenshotPath: null,
+          screenshotFrameIndex: null,
+        });
+
+        set({
+          project: result.project,
+          selection: selectionOf(result.annotation),
+          selectedAnnotationId: result.annotation.id,
+          editingAnnotationId: result.annotation.id,
+          lastDeletedAnnotation: null,
+          notice: annotation.screenshotPath
+            ? "Feedback restored without its screenshot."
+            : "Feedback restored.",
+          saveState: "saved",
+          savedAt: result.project.updatedAt,
           busy: false,
         });
       } catch (error) {
@@ -817,7 +887,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           .replace(/\s+/g, "-")
           .toLowerCase();
         const path = await ipc.pickExportPath(
-          `${safeName || "wichframe"}-feedback.${format}`,
+          `${safeName || "wichframe"}-feedback.${ipc.exportExtension(format)}`,
           format,
         );
 

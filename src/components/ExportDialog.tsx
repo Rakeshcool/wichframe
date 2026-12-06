@@ -73,6 +73,12 @@ const FORMATS: Array<{
     title: "PDF",
     description: "Readable review report with entries, timecodes and screenshots.",
   },
+  {
+    id: "markdown",
+    title: "Markdown",
+    description:
+      "Editable notes for Notion, Linear or a pull request, with frame ranges and screenshots.",
+  },
 ];
 
 function SelectRow<T extends string>({
@@ -283,7 +289,7 @@ export function ExportDialog() {
               })
             }
           >
-            Export {format.toUpperCase()}
+            Export {format === "markdown" ? "Markdown" : format.toUpperCase()}
           </Button>
         </div>
       </div>

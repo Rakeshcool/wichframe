@@ -21,6 +21,27 @@ export function formatTimecode(frameIndex: number, fps: Rational | null): string
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}:${pad(frames)}`;
 }
 
+export function formatFrameReference(
+  frameIndex: number,
+  fps: Rational | null,
+): string {
+  const frame = Math.max(0, Math.floor(frameIndex));
+
+  return `frame ${frame} · ${formatTimecode(frame, fps)}`;
+}
+
+export function formatTimecodeRange(
+  startFrame: number,
+  lastFrame: number,
+  fps: Rational | null,
+): string {
+  if (lastFrame <= startFrame) {
+    return formatTimecode(startFrame, fps);
+  }
+
+  return `${formatTimecode(startFrame, fps)} – ${formatTimecode(lastFrame, fps)}`;
+}
+
 export function formatDuration(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) {
     return "--:--.-";

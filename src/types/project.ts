@@ -142,7 +142,7 @@ export interface IndexMediaResult {
   index: FrameIndexSummary;
 }
 
-export type ExportFormat = "json" | "csv" | "pdf";
+export type ExportFormat = "json" | "csv" | "pdf" | "markdown";
 
 export type PdfQuality = "high" | "medium" | "low" | "ultra_low";
 

@@ -190,6 +190,143 @@ pub fn render_csv(project: &Project, annotations: &[&Annotation]) -> Vec<u8> {
     output.into_bytes()
 }
 
+pub fn render_markdown(
+    project: &Project,
+    options: &ExportOptions,
+    annotations: &[&Annotation],
+) -> Vec<u8> {
+    let mut output = String::new();
+
+    output.push_str(&format!("# {}\n\n", project.name.trim()));
+
+    if let Some(media) = project.media.as_ref() {
+        let frames = media
+            .indexed_frame_count
+            .or(media.declared_frame_count)
+            .map(|count| format!(" · {count} frames"))
+            .unwrap_or_default();
+        let rate = media
+            .nominal_frame_rate
+            .map(|value| format!(" · {} fps", rate_label(value)))
+            .unwrap_or_default();
+
+        output.push_str(&format!(
+            "Review of `{}`{frames}{rate}.\n\n",
+            media.filename
+        ));
+    }
+
+    for status in [
+        crate::project::model::AnnotationStatus::Open,
+        crate::project::model::AnnotationStatus::InProgress,
+        crate::project::model::AnnotationStatus::Resolved,
+        crate::project::model::AnnotationStatus::Approved,
+    ] {
+        let count = annotations
+            .iter()
+            .filter(|annotation| annotation.status == status)
+            .count();
+
+        output.push_str(&format!("- {}: {count}\n", display_status(status)));
+    }
+
+    output.push_str("\n## Feedback\n");
+
+    let time_base = project.media.as_ref().and_then(|media| media.time_base);
+
+    for annotation in annotations {
+        let last = if annotation.end_frame_index > annotation.start_frame_index {
+            annotation.end_frame_index - 1
+        } else {
+            annotation.start_frame_index
+        };
+        let heading = if last > annotation.start_frame_index {
+            format!("Frames {}–{}", annotation.start_frame_index, last)
+        } else {
+            format!("Frame {}", annotation.start_frame_index)
+        };
+        let start_seconds = seconds_of(&annotation.start_pts, time_base);
+        let end_seconds = seconds_of(&annotation.end_pts, time_base);
+        let timing = match (start_seconds, end_seconds) {
+            (Some(start), Some(end)) if last > annotation.start_frame_index => {
+                format!("{} – {}", timecode(start), timecode(end))
+            }
+            (Some(start), _) => timecode(start),
+            _ => String::new(),
+        };
+        let category = project
+            .categories
+            .iter()
+            .find(|entry| entry.id == annotation.category_id);
+        let mut meta = vec![
+            category
+                .map(|entry| entry.name.clone())
+                .unwrap_or_else(|| "Uncategorised".to_string()),
+            display_status(annotation.status).to_string(),
+        ];
+
+        if let Some(priority) = annotation.priority.as_ref() {
+            meta.push(format!("{} priority", priority_label(priority)));
+        }
+
+        if !timing.is_empty() {
+            meta.push(timing);
+        }
+
+        output.push_str(&format!("\n### {heading}\n\n{}", meta.join(" · ")));
+        output.push_str("\n\n");
+        output.push_str(&markdown_text(&annotation.comment));
+        output.push('\n');
+
+        if options.include_screenshots {
+            if let Some(path) = annotation.screenshot_path.as_ref() {
+                output.push_str(&format!(
+                    "\n![Frame {}]({})\n",
+                    annotation
+                        .screenshot_frame_index
+                        .unwrap_or(annotation.start_frame_index as u32),
+                    path.replace('\\', "/")
+                ));
+            }
+        }
+    }
+
+    output.into_bytes()
+}
+
+fn markdown_text(value: &str) -> String {
+    value
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn display_status(status: crate::project::model::AnnotationStatus) -> &'static str {
+    match status {
+        crate::project::model::AnnotationStatus::Open => "Open",
+        crate::project::model::AnnotationStatus::InProgress => "In progress",
+        crate::project::model::AnnotationStatus::Resolved => "Resolved",
+        crate::project::model::AnnotationStatus::Approved => "Approved",
+    }
+}
+
+fn rate_label(rate: Rational) -> String {
+    if rate.den <= 0 {
+        return "--".to_string();
+    }
+
+    let value = rate.num as f64 / rate.den as f64;
+    let rounded = (value * 100.0).round() / 100.0;
+
+    if (rounded.fract()).abs() < f64::EPSILON {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded}")
+    }
+}
+
 pub fn seconds_of(pts: &str, time_base: Option<Rational>) -> Option<f64> {
     let ticks: f64 = pts.parse().ok()?;
     let base = time_base?;
@@ -474,6 +611,48 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, "a1");
+    }
+
+    #[test]
+    fn markdown_lists_status_counts_and_entries() {
+        let project = sample_project();
+        let annotations = super::super::selected_annotations(&project, &ExportOptions::default());
+        let markdown = String::from_utf8(render_markdown(
+            &project,
+            &ExportOptions::default(),
+            &annotations,
+        ))
+        .expect("markdown is utf-8");
+
+        assert!(markdown.starts_with("# Export check"));
+        assert!(markdown.contains("Review of `demo.mp4` · 177 frames · 60 fps."));
+        assert!(markdown.contains("- Open: 0"));
+        assert!(markdown.contains("- In progress: 1"));
+        assert!(markdown.contains("### Frames 40–46"));
+        assert!(markdown.contains("Timing / Pacing · In progress · 00:00:00.667 – 00:00:00.783"));
+        assert!(markdown.contains("Pace drops, lift the cut"));
+        assert!(markdown.contains("![Frame 43](C:/shots/40.png)"));
+    }
+
+    #[test]
+    fn markdown_honours_the_screenshot_toggle_and_priority() {
+        let mut project = sample_project();
+
+        project.annotations[0].priority = Some(crate::project::model::AnnotationPriority::High);
+
+        let annotations = super::super::selected_annotations(&project, &ExportOptions::default());
+        let markdown = String::from_utf8(render_markdown(
+            &project,
+            &ExportOptions {
+                include_screenshots: false,
+                ..ExportOptions::default()
+            },
+            &annotations,
+        ))
+        .expect("markdown is utf-8");
+
+        assert!(markdown.contains("high priority"));
+        assert!(!markdown.contains("![Frame"));
     }
 
     #[test]

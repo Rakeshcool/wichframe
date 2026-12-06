@@ -58,6 +58,9 @@ export function TopBar() {
     (state) => state.setSettingsDialogOpen,
   );
   const closeProject = useWorkspaceStore((state) => state.closeProject);
+  const setShortcutHelpOpen = useWorkspaceStore(
+    (state) => state.setShortcutHelpOpen,
+  );
 
   const media = project?.media ?? null;
   const indexProgress = useWorkspaceStore((state) => state.indexProgress);
@@ -134,6 +137,16 @@ export function TopBar() {
 
       <div className="flex items-center gap-2">
         <SaveStatus />
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="Keyboard shortcuts"
+          aria-keyshortcuts="?"
+          title="Keyboard shortcuts (?)"
+          onClick={() => setShortcutHelpOpen(true)}
+        >
+          ?
+        </Button>
         <Button size="sm" variant="ghost" onClick={() => setSettingsDialogOpen(true)}>
           Settings
         </Button>

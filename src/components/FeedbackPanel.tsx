@@ -1,14 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/Button";
-import { formatDuration } from "@/lib/format";
+import { copyText } from "@/lib/clipboard";
+import {
+  formatDuration,
+  formatFrameReference,
+  formatTimecodeRange,
+} from "@/lib/format";
 import { useWorkspaceStore, type FrameSelection } from "@/store/workspace";
 import type {
   Annotation,
   AnnotationKind,
+  AnnotationPriority,
   AnnotationStatus,
   Category,
 } from "@/types/project";
+
+const PRIORITY_LABELS: Record<AnnotationPriority, string> = {
+  low: "Low",
+  normal: "Normal",
+  high: "High",
+};
 
 const STATUS_LABELS: Record<AnnotationStatus, string> = {
   open: "Open",
@@ -22,6 +34,12 @@ const STATUS_TONES: Record<AnnotationStatus, string> = {
   in_progress: "border-[#1e3a55] bg-[#10202e] text-[#60a5fa]",
   resolved: "border-[#1e3f2f] bg-[#12241b] text-[#6ee7a8]",
   approved: "border-[#1e3f2f] bg-[#12241b] text-[#34d399]",
+};
+
+const PRIORITY_TONES: Record<AnnotationPriority, string> = {
+  low: "border-edge bg-canvas text-faint",
+  normal: "border-edge bg-raised text-muted",
+  high: "border-[#4a2226] bg-[#2a1518] text-[#fca5a5]",
 };
 
 const FILTERS: Array<{ id: "all" | AnnotationStatus; label: string }> = [
@@ -70,6 +88,9 @@ function AnnotationEditor({
     annotation?.status ?? "open",
   );
   const [comment, setComment] = useState(annotation?.comment ?? "");
+  const [priority, setPriority] = useState<AnnotationPriority | null>(
+    annotation?.priority ?? null,
+  );
   const [capture, setCapture] = useState(!annotation?.screenshotPath);
   const [shotFrame, setShotFrame] = useState(
     annotation?.screenshotFrameIndex ?? start,
@@ -105,6 +126,22 @@ function AnnotationEditor({
       : null;
 
   const canSave = comment.trim().length > 0 && categoryId.length > 0 && !busy;
+  const frameRate = useWorkspaceStore(
+    (state) => state.project?.media?.nominalFrameRate ?? null,
+  );
+  const setNotice = useWorkspaceStore((state) => state.setNotice);
+  const reference =
+    kind === "range"
+      ? `frames ${start}–${last} · ${formatTimecodeRange(start, last, frameRate)}`
+      : formatFrameReference(start, frameRate);
+
+  const copyReference = async () => {
+    const copied = await copyText(reference);
+
+    setNotice(
+      copied ? `Copied ${reference}` : "Could not copy the frame reference.",
+    );
+  };
 
   return (
     <form
@@ -124,6 +161,7 @@ function AnnotationEditor({
           categoryId,
           comment: comment.trim(),
           status,
+          priority,
           screenshotPath: annotation?.screenshotPath ?? null,
           screenshotFrameIndex: kind === "range" ? shotFrame : start,
           captureScreenshot: capture,
@@ -137,9 +175,20 @@ function AnnotationEditor({
             <p className="font-mono text-[10px] text-faint">{timecode}</p>
           ) : null}
         </div>
-        <span className="shrink-0 rounded border border-edge bg-canvas px-1.5 py-0.5 text-[10px] text-faint">
-          {kind === "range" ? "Range" : "Point"}
-        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Copy frame reference"
+            title="Copy frame and timecode"
+            onClick={() => void copyReference()}
+            className="rounded px-1 py-0.5 text-[10px] text-faint hover:bg-raised hover:text-ink"
+          >
+            Copy
+          </button>
+          <span className="rounded border border-edge bg-canvas px-1.5 py-0.5 text-[10px] text-faint">
+            {kind === "range" ? "Range" : "Point"}
+          </span>
+        </div>
       </div>
 
       <textarea
@@ -193,6 +242,27 @@ function AnnotationEditor({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+        <select
+          aria-label="Priority"
+          value={priority ?? "none"}
+          onChange={(event) =>
+            setPriority(
+              event.target.value === "none"
+                ? null
+                : (event.target.value as AnnotationPriority),
+            )
+          }
+          className="h-8 rounded-md border border-edge bg-canvas px-1.5 text-[12px] text-ink focus:outline-none"
+        >
+          <option value="none">No priority</option>
+          {(Object.keys(PRIORITY_LABELS) as AnnotationPriority[]).map(
+            (value) => (
+              <option key={value} value={value}>
+                {PRIORITY_LABELS[value]}
+              </option>
+            ),
+          )}
+        </select>
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
@@ -459,6 +529,13 @@ export function FeedbackPanel() {
                 </span>
                 <span className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-faint">
                   <span className="truncate">{rangeText(entry)}</span>
+                  {entry.priority ? (
+                    <span
+                      className={`shrink-0 rounded border px-1 py-0.5 font-sans text-[9px] uppercase ${PRIORITY_TONES[entry.priority]}`}
+                    >
+                      {PRIORITY_LABELS[entry.priority]}
+                    </span>
+                  ) : null}
                   {entry.screenshotPath ? (
                     <span>
                       · shot

@@ -139,6 +139,9 @@ export function resetWorkspace() {
     selection: null,
     selectedAnnotationId: null,
     editingAnnotationId: null,
+    loopSelection: false,
+    shortcutHelpOpen: false,
+    lastDeletedAnnotation: null,
     commentFocusToken: 0,
   });
 }

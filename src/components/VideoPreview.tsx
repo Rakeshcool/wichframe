@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/Button";
-import { formatDuration, formatTimecode } from "@/lib/format";
+import { copyText } from "@/lib/clipboard";
+import {
+  formatDuration,
+  formatFrameReference,
+  formatTimecode,
+} from "@/lib/format";
 import {
   frameAtSeconds,
   frameIndexAtTime,
@@ -30,6 +35,12 @@ export function VideoPreview() {
     (state) => state.setPlayheadFrame,
   );
   const requestSeek = useWorkspaceStore((state) => state.requestSeek);
+  const selection = useWorkspaceStore((state) => state.selection);
+  const loopSelection = useWorkspaceStore((state) => state.loopSelection);
+  const setLoopSelection = useWorkspaceStore(
+    (state) => state.setLoopSelection,
+  );
+  const setNotice = useWorkspaceStore((state) => state.setNotice);
 
   const media = project?.media ?? null;
   const rate = media?.nominalFrameRate ?? null;
@@ -45,6 +56,7 @@ export function VideoPreview() {
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const [sourceAvailable, setSourceAvailable] = useState(true);
+  const [showBurnIn, setShowBurnIn] = useState(false);
 
   const frame = frameSeconds
     ? frameAtSeconds(frameSeconds, currentTime)
@@ -111,6 +123,34 @@ export function VideoPreview() {
     setCurrentTime(video.currentTime);
   }, [seekRequest]);
 
+  const loopRange = useMemo(() => {
+    if (!loopSelection || !selection || !frameSeconds) {
+      return null;
+    }
+
+    const startFrame = Math.max(
+      0,
+      Math.min(selection.start, frameSeconds.length - 1),
+    );
+    const lastFrame = Math.max(
+      startFrame,
+      Math.min(selection.end - 1, frameSeconds.length - 1),
+    );
+    const start = frameSeconds[startFrame];
+    const end =
+      lastFrame + 1 < frameSeconds.length
+        ? frameSeconds[lastFrame + 1]
+        : (media?.durationSeconds ?? start);
+
+    return end > start ? { start, end } : null;
+  }, [
+    loopSelection,
+    selection?.start,
+    selection?.end,
+    frameSeconds,
+    media?.durationSeconds,
+  ]);
+
   useEffect(() => {
     if (!playing) {
       return;
@@ -122,6 +162,10 @@ export function VideoPreview() {
       const video = videoRef.current;
 
       if (video) {
+        if (loopRange && video.currentTime >= loopRange.end) {
+          video.currentTime = loopRange.start;
+        }
+
         setCurrentTime(video.currentTime);
       }
 
@@ -131,7 +175,7 @@ export function VideoPreview() {
     handle = requestAnimationFrame(tick);
 
     return () => cancelAnimationFrame(handle);
-  }, [playing]);
+  }, [playing, loopRange]);
 
   const applyPlaybackSettings = useCallback(() => {
     const video = videoRef.current;
@@ -164,7 +208,7 @@ export function VideoPreview() {
   }, []);
 
   const stepFrames = useCallback(
-    (direction: 1 | -1) => {
+    (delta: number) => {
       const video = videoRef.current;
 
       const fallbackRate = isValidRate(rate) ? rate : null;
@@ -185,9 +229,10 @@ export function VideoPreview() {
 
       video.pause();
 
-      const nextFrame = Math.max(0, currentFrame + direction);
+      const limit = frameSeconds ? frameSeconds.length - 1 : Number.MAX_SAFE_INTEGER;
+      const nextFrame = Math.min(limit, Math.max(0, currentFrame + delta));
       const target = frameSeconds
-        ? frameSeconds[Math.min(nextFrame, frameSeconds.length - 1)]
+        ? frameSeconds[nextFrame]
         : fallbackRate
           ? timeOfFrame(nextFrame, fallbackRate)
           : 0;
@@ -214,7 +259,19 @@ export function VideoPreview() {
         return;
       }
 
-      if (!media) {
+      if (!media || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+
+      const state = useWorkspaceStore.getState();
+
+      if (
+        state.dialogOpen ||
+        state.categoryDialogOpen ||
+        state.exportDialogOpen ||
+        state.settingsDialogOpen ||
+        state.shortcutHelpOpen
+      ) {
         return;
       }
 
@@ -223,10 +280,19 @@ export function VideoPreview() {
         togglePlayback();
       } else if (event.code === "ArrowLeft") {
         event.preventDefault();
-        stepFrames(-1);
+        stepFrames(event.shiftKey ? -10 : -1);
       } else if (event.code === "ArrowRight") {
         event.preventDefault();
-        stepFrames(1);
+        stepFrames(event.shiftKey ? 10 : 1);
+      } else if (event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        stepFrames(event.shiftKey ? -10 : -1);
+      } else if (event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        videoRef.current?.pause();
+      } else if (event.key.toLowerCase() === "l") {
+        event.preventDefault();
+        void videoRef.current?.play();
       }
     };
 
@@ -234,6 +300,13 @@ export function VideoPreview() {
 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [media, togglePlayback, stepFrames]);
+
+  const copyReference = useCallback(async () => {
+    const reference = formatFrameReference(frame, rate);
+    const copied = await copyText(reference);
+
+    setNotice(copied ? `Copied ${reference}` : "Could not copy the frame reference.");
+  }, [frame, rate, setNotice]);
 
   const frameLabel = frameSeconds
     ? `frame ${frame} of ${frameSeconds.length}`
@@ -275,7 +348,16 @@ export function VideoPreview() {
             onLoadedMetadata={applyPlaybackSettings}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
-            onEnded={() => setPlaying(false)}
+            onEnded={() => {
+              if (loopRange && videoRef.current) {
+                videoRef.current.currentTime = loopRange.start;
+                setCurrentTime(loopRange.start);
+                void videoRef.current.play();
+                return;
+              }
+
+              setPlaying(false);
+            }}
             onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
           />
         ) : media ? (
@@ -351,6 +433,11 @@ export function VideoPreview() {
             </Button>
           </div>
         )}
+        {media && sourceAvailable && showBurnIn ? (
+          <div className="pointer-events-none absolute left-8 top-8 rounded bg-black/70 px-2 py-1 font-mono text-[11px] tabular-nums text-[#e5e7eb]">
+            {formatTimecode(frame, rate)} · F{frame}
+          </div>
+        ) : null}
       </div>
 
       {media ? (
@@ -401,6 +488,19 @@ export function VideoPreview() {
         <div className="flex items-baseline gap-2 font-mono text-[13px] tabular-nums text-ink">
           <span>{formatTimecode(frame, rate)}</span>
           <span className="text-[11px] text-muted">{frameLabel}</span>
+          <button
+            type="button"
+            aria-label="Copy frame and timecode"
+            title="Copy frame and timecode"
+            onClick={() => void copyReference()}
+            disabled={!media}
+            className="grid size-6 place-items-center self-center rounded text-faint transition-colors hover:bg-raised hover:text-ink disabled:opacity-40"
+          >
+            <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15V5a2 2 0 0 1 2-2h8" />
+            </svg>
+          </button>
         </div>
 
         <span className="h-5 w-px bg-edge" />
@@ -448,6 +548,33 @@ export function VideoPreview() {
               <path d="M15 5h2v14h-2zM6 5v14l9-7-9-7Z" />
             </svg>
           </button>
+          <span className="mx-1 h-4 w-px bg-edge" />
+          <button
+            type="button"
+            aria-label="Loop selection"
+            aria-pressed={loopSelection && Boolean(selection)}
+            title={
+              selection
+                ? loopSelection
+                  ? "Stop looping the selected range"
+                  : "Loop the selected range"
+                : "Select a frame or range to loop"
+            }
+            onClick={() => setLoopSelection(!loopSelection)}
+            disabled={!selection}
+            className={`grid size-7 place-items-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              loopSelection && selection
+                ? "bg-[#12241b] text-[#6ee7a8]"
+                : "text-muted hover:bg-raised hover:text-ink disabled:hover:bg-transparent"
+            }`}
+          >
+            <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="M17 3l3.5 3.5L17 10" />
+              <path d="M20.5 6.5H7.5a3.5 3.5 0 0 0 0 7h1" />
+              <path d="M7 21l-3.5-3.5L7 14" />
+              <path d="M3.5 17.5h13a3.5 3.5 0 0 0 0-7h-1" />
+            </svg>
+          </button>
         </div>
 
         <span className="font-mono text-[11px] tabular-nums text-faint">
@@ -455,6 +582,20 @@ export function VideoPreview() {
         </span>
 
         <div className="ml-auto flex items-center gap-3 text-[11px] text-muted">
+          <button
+            type="button"
+            aria-pressed={showBurnIn}
+            title="Show the timecode and frame number over the video"
+            onClick={() => setShowBurnIn((value) => !value)}
+            disabled={!media}
+            className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-40 ${
+              showBurnIn
+                ? "border-edge-strong bg-raised text-ink"
+                : "border-transparent text-faint hover:text-muted"
+            }`}
+          >
+            Burn-in
+          </button>
           <span className="font-mono text-[11px] text-faint">
             {frameRateLabel(rate)}
           </span>

@@ -25,7 +25,7 @@ Download the prebuilt Windows binary from the [latest GitHub release](https://gi
 - Point and range feedback with categories, comments, status, and optional frame screenshots.
 - Local project storage with automatic SQLite backups.
 - Configurable project and frame-cache locations with one-click returns to the defaults.
-- JSON, CSV, and PDF exports for handing review notes to another tool or person.
+- JSON, CSV, Markdown, and PDF exports for handing review notes to another tool or person.
 - Bundled FFmpeg and FFprobe sidecars, so a separate FFmpeg installation is not required.
 
 ## Requirements for building from source

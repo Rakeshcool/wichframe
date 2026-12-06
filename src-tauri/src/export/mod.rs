@@ -14,6 +14,7 @@ pub enum ExportFormat {
     Json,
     Csv,
     Pdf,
+    Markdown,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -121,6 +122,7 @@ pub fn render(
         ExportFormat::Json => formats::render_json(project, options, &annotations)?,
         ExportFormat::Csv => formats::render_csv(project, &annotations),
         ExportFormat::Pdf => pdf::render_pdf(project, options, &annotations)?,
+        ExportFormat::Markdown => formats::render_markdown(project, options, &annotations),
     };
 
     Ok(ExportOutput {
