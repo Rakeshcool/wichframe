@@ -119,8 +119,22 @@ export default function App() {
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
+      const blocked =
+        typing ||
+        state.dialogOpen ||
+        state.exportDialogOpen ||
+        state.categoryDialogOpen ||
+        state.settingsDialogOpen ||
+        state.shortcutHelpOpen;
 
       if (event.ctrlKey || event.metaKey) {
+        if (event.key.toLowerCase() === "z" && !blocked && !state.busy) {
+          event.preventDefault();
+          void state.undoDelete();
+
+          return;
+        }
+
         if (event.key.toLowerCase() === "s") {
           event.preventDefault();
           void state.saveProject();
@@ -148,15 +162,7 @@ export default function App() {
         return;
       }
 
-      if (
-        typing ||
-        event.altKey ||
-        state.dialogOpen ||
-        state.exportDialogOpen ||
-        state.categoryDialogOpen ||
-        state.settingsDialogOpen ||
-        state.shortcutHelpOpen
-      ) {
+      if (blocked || event.altKey) {
         return;
       }
 
@@ -192,6 +198,18 @@ export default function App() {
         }
 
         state.focusComment();
+      }
+
+      if (event.key === "Delete" && state.project && !state.busy) {
+        const annotationId =
+          state.editingAnnotationId ?? state.selectedAnnotationId;
+
+        if (!annotationId) {
+          return;
+        }
+
+        event.preventDefault();
+        void state.deleteAnnotation(annotationId);
       }
     };
 
