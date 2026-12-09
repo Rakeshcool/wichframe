@@ -3,7 +3,7 @@ name = "wichframe"
 version = "0.3.0"
 description = "Frame-accurate video review for desktop"
 authors = ["rakes"]
-license = "MIT"
+license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.77.2"
 

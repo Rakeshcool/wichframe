@@ -98,4 +98,4 @@ The MSI is written to `src-tauri/target/release/bundle/msi/`. The static FFmpeg 
 
 ## License
 
-Wichframe is licensed under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Bundled FFmpeg and FFprobe are licensed separately under the GNU Lesser General Public License v3; see `src-tauri/licenses/FFMPEG-LICENSE.txt`.
+Wichframe is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Bundled FFmpeg and FFprobe are licensed separately under the GNU Lesser General Public License v3; see `src-tauri/licenses/FFMPEG-LICENSE.txt`.
